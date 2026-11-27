@@ -116,6 +116,14 @@ export function canvasModelRoute(job){
   };
 }
 
+export function runningHubActualCostCny(amount,aiSite,usdCnyRate=7.2){
+  const value=Math.max(0,Number(amount)||0);
+  if(!aiSite)return value;
+  const rate=Number(usdCnyRate);
+  const exchangeRate=Number.isFinite(rate)&&rate>0?rate:7.2;
+  return Math.round(value*exchangeRate*1_000_000)/1_000_000;
+}
+
 function modalityCategory(modality){
   return ({TEXT:'text',IMAGE:'image',VIDEO:'video',AUDIO:'audio',MUSIC:'audio'})[modality]||'image';
 }
@@ -373,6 +381,7 @@ export function createCanvasGenerationAdapter({
   runningHubAiBaseUrl='https://www.runninghub.ai/openapi/v2',
   runningHubLlmBaseUrl='https://llm.runninghub.cn/v1',
   runningHubLlmAiBaseUrl='https://llm.runninghub.ai/v1',
+  runningHubAiUsdCnyRate=7.2,
   publicOrigin=origin,
   courseAssetOrigin=origin,
   assetSigningSecret='',
@@ -580,7 +589,8 @@ export function createCanvasGenerationAdapter({
       );
       const asset=resultAsset({...result,taskId},job);
       const usage=result?.usage||{};
-      const actualCostCny=Number(usage.consumeMoney||usage.thirdPartyConsumeMoney||0);
+      const actualCostAmount=Math.max(0,Number(usage.consumeMoney||usage.thirdPartyConsumeMoney||0)||0);
+      const actualCostCny=runningHubActualCostCny(actualCostAmount,route.aiSite,runningHubAiUsdCnyRate);
       if(holdId)await billing('settle',{holdId,outcome:'succeeded',actualCostCny:actualCostCny>0?actualCostCny:undefined,reason:'画布生成完成'});
       return {jobId:job.jobId,status:'settled',transactionId:holdId||`free-${job.jobId}`,asset};
     }catch(error){
@@ -611,6 +621,7 @@ export function canvasGenerationFromEnv(env=process.env){
     runningHubAiBaseUrl:env.KUAIXUE_RUNNINGHUB_AI_BASE_URL||undefined,
     runningHubLlmBaseUrl:env.KUAIXUE_RUNNINGHUB_LLM_BASE_URL||undefined,
     runningHubLlmAiBaseUrl:env.KUAIXUE_RUNNINGHUB_LLM_AI_BASE_URL||undefined,
+    runningHubAiUsdCnyRate:env.RUNNINGHUB_AI_USD_CNY_RATE||undefined,
     publicOrigin:env.KUAIXUE_PUBLIC_MAIN_ORIGIN||origin,
     courseAssetOrigin:env.KUAIXUE_COURSE_ASSET_ORIGIN||env.KUAIXUE_COURSE_SERVICE_ORIGIN||origin,
     assetSigningSecret:env.KUAIXUE_ASSET_SIGNING_SECRET||env.KUAIXUE_INTERNAL_SECRET||env.KUAIXUE_CANVAS_BILLING_SECRET||'',

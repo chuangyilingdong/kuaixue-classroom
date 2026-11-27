@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canvasBillingAliases,canvasExecutionAliases,canvasGenerationRequest,canvasModelRoute,createCanvasGenerationAdapter} from '../apps/api/canvas-generation.mjs';
+import {canvasBillingAliases,canvasExecutionAliases,canvasGenerationRequest,canvasModelRoute,createCanvasGenerationAdapter,runningHubActualCostCny} from '../apps/api/canvas-generation.mjs';
+
+test('RunningHub AI 站美元成本折算为人民币，标准站保持人民币',()=>{
+  assert.equal(runningHubActualCostCny(0.0091,true,7.2),0.06552);
+  assert.equal(runningHubActualCostCny(0.0091,false,7.2),0.0091);
+  assert.equal(runningHubActualCostCny(0.0091,true,'invalid'),0.06552);
+});
 
 test('画布生成经主站报价预扣、RunningHub 执行后结算作品',async()=>{
   const calls=[];
@@ -41,6 +47,7 @@ test('画布生成经主站报价预扣、RunningHub 执行后结算作品',asyn
   assert.equal(calls.find(call=>call.href.includes('/reserve')).body.facts.operation,
     'kuaixue.canvas.text-to-image');
   assert.equal(calls.find(call=>call.href.endsWith('/text-to-image')).headers.Authorization,'Bearer rh-key');
+  assert.equal(calls.find(call=>call.href.endsWith('/internal/canvas-billing/settle')).body.actualCostCny,1.44);
 });
 
 test('RunningHub 失败时释放画布预扣',async()=>{
