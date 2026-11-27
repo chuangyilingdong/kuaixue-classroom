@@ -16,6 +16,7 @@ import {
   typeName,
 } from "./CourseParts.jsx";
 import CourseSearch from "./CourseSearch.jsx";
+import {recommendCourses} from "../../shared/course-recommendations.mjs";
 
 export default function Home({
   catalog,
@@ -24,11 +25,18 @@ export default function Home({
   toggle,
   onOpen,
   onLibrary,
+  recent,
+  onRecent,
+  recoveryDrafts = [],
+  recoveringDraft = '',
+  onRestoreDraft,
+  onDismissDraft,
   searchProps,
 }) {
   const [selected, select] = useState(null);
   const course =
     catalog.courses.find((item) => item.id === selected) || catalog.courses[0];
+  const recommended = recommendCourses(catalog.courses);
   const posters = useRef(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   useEffect(() => {
@@ -49,17 +57,33 @@ export default function Home({
   }
   return (
     <section className="home-view" aria-label="首页">
-      {course && <Media className="hero-image" src={course.bannerUrl || course.thumbnailUrl} />}
+      {course && <Media className="hero-image" src={course.bannerUrl || course.thumbnailUrl} priority />}
       <div className="hero-scrim" />
       <div className="home-inner">
         <CourseSearch catalog={catalog} onOpen={onOpen} {...searchProps} />
+        {(recoveryDrafts.length > 0 || recent) && <section className="home-resume" aria-label="继续学习与恢复">
+          {recoveryDrafts.slice(0,3).map(draft => <article className="recovery-card" key={draft.runId + '/' + draft.mode}>
+            <div><small>未完成的{draft.mode === 'CANVAS' ? '画布' : 'VibeCoding'}作品</small><strong>{draft.title}</strong>
+              <span>{new Date(draft.capturedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span></div>
+            <div>
+              <button type="button" disabled={Boolean(recoveringDraft)} onClick={() => onRestoreDraft?.(draft)}>
+                {recoveringDraft === draft.runId + '/' + draft.mode ? '正在恢复…' : '恢复草稿'}
+              </button>
+              <button type="button" className="quiet" onClick={() => onDismissDraft?.(draft)}>忽略</button>
+            </div>
+          </article>)}
+          {recent && <button type="button" className="recent-course" onClick={onRecent}>
+            <span className="recent-course-cover">{recent.thumbnailUrl ? <Media src={recent.thumbnailUrl} lazy /> : <Clock3 size={18} />}</span>
+            <span><small>继续上次学习</small><strong>{recent.title}</strong></span>
+            <ArrowRight size={16} />
+          </button>}
+        </section>}
         <CatalogState catalog={catalog} retry={retry}>
           {course && (
             <>
               <div className="hero-copy" key={course.id}>
                 <div className="eyebrow">
                   <span>{typeName(course)}</span>
-                  {(course.categories?.length ? course.categories : [course.category]).join(" · ")}
                 </div>
                 <h1>{course.title}</h1>
                 <div className="hero-facts">
@@ -103,15 +127,12 @@ export default function Home({
               </div>
               <section className="home-shelf" aria-label="推荐课程">
                 <header>
-                  <h2>
-                    推荐课程 <small>{catalog.courses.length}</small>
-                  </h2>
-                  <button onClick={onLibrary}>
-                    全部课程 <ArrowRight size={14} />
+                  <button className="shelf-all" aria-label="查看全部课程" title="查看全部课程" onClick={onLibrary}>
+                    <ArrowRight size={18} />
                   </button>
                 </header>
                 <div className="poster-row" ref={posters}>
-                  {catalog.courses.map((item) => (
+                  {recommended.map((item) => (
                     <button
                       key={item.id}
                       aria-pressed={item.id === course.id}
@@ -119,7 +140,7 @@ export default function Home({
                       onClick={() => select(item.id)}
                     >
                       <span className="poster-frame">
-                        <Media src={item.thumbnailUrl} position={item.coverPosition} />
+                        <Media src={item.thumbnailUrl} position={item.coverPosition} lazy />
                       </span>
                       <span className="poster-copy">
                         <strong>{item.title}</strong>

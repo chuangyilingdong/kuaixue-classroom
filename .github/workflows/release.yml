@@ -1,0 +1,58 @@
+name: Windows Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Update channel
+        required: true
+        default: stable
+        type: choice
+        options: [stable, beta]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: [self-hosted, Windows, X64, kuaixue-release]
+    timeout-minutes: 90
+    environment: production
+    env:
+      KUAIXUE_UPDATE_CHANNEL: ${{ inputs.channel }}
+      KUAIXUE_ZCODE_CLIENT_ROOT: ${{ vars.KUAIXUE_ZCODE_CLIENT_ROOT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level high
+      - run: pnpm audit:electron
+      - run: pnpm test:coverage
+      - run: pnpm test:e2e
+      - run: pnpm build:release-assets
+      - name: Clean release output
+        shell: pwsh
+        run: |
+          if (Test-Path release/classroom-official) {
+            Remove-Item -LiteralPath release/classroom-official -Recurse -Force
+          }
+      - run: pnpm package:win:official
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kuaixue-windows-${{ inputs.channel }}
+          path: |
+            release/classroom-official/*.exe
+            release/classroom-official/*.blockmap
+            release/classroom-official/latest.yml
+            release/classroom-official/SHA256SUMS
+            release/release-assets-manifest.json
+          if-no-files-found: error
+
+
+

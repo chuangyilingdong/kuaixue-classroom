@@ -6,6 +6,7 @@ import {canvasGenerationFromEnv} from './canvas-generation.mjs';
 import {snapshotLimits} from '../../shared/local-snapshot.mjs';
 import {verifyCourseAssetAccess} from '../../shared/course-asset-url.mjs';
 import {defaultCatalogCategories, defaultCourseCategories} from '../../shared/catalog-categories.mjs';
+import {recommendCourses} from '../../shared/course-recommendations.mjs';
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -78,13 +79,15 @@ function nextCursor(offset) {
 function courseDetails(course) {
   const {
     id, versionId, title, subtitle, type, category, categories, level, durationMinutes,
-    unlockPricePoints, modelLabels, previewSteps, thumbnailUrl = null, bannerUrl, coverFocus, purchaseCount = null, visualTone,
+    unlockPricePoints, modelLabels, previewSteps, thumbnailUrl = null, bannerUrl, coverFocus, purchaseCount = null,
+    recommendationWeight = 0, visualTone,
     icon, learningObjectives, steps, assets, permittedDeliveryModes, introHtml, galleryImages, introImages, mediaCredit,
     classroomConfig, vibeModelIds, vibeModelLabels,
   } = course;
   return {
     id, versionId, title, subtitle, type, category, categories, level, durationMinutes,
-    unlockPricePoints, modelLabels, previewSteps, thumbnailUrl, bannerUrl, coverFocus, purchaseCount, visualTone, icon,
+    unlockPricePoints, modelLabels, previewSteps, thumbnailUrl, bannerUrl, coverFocus, purchaseCount, recommendationWeight,
+    visualTone, icon,
     learningObjectives, steps, assets, permittedDeliveryModes, introHtml, galleryImages, introImages, mediaCredit,
     classroomConfig, vibeModelIds, vibeModelLabels,
   };
@@ -111,10 +114,12 @@ function catalogPage(catalog, params) {
   });
   if (sort === "price_asc") items = items.toSorted((a, b) => a.unlockPricePoints - b.unlockPricePoints);
   if (sort === "duration_asc") items = items.toSorted((a, b) => a.durationMinutes - b.durationMinutes);
+  if (sort === "recommended") items = recommendCourses(items);
 
-  const pageItems = items.slice(offset, offset + limitRaw).map(({ id, versionId, title, subtitle, type: courseType, permittedDeliveryModes, category, categories, level, durationMinutes, unlockPricePoints, modelLabels, previewSteps, thumbnailUrl = null, bannerUrl, coverFocus, purchaseCount = null, visualTone, icon }) => ({
+  const pageItems = items.slice(offset, offset + limitRaw).map(({ id, versionId, title, subtitle, type: courseType, permittedDeliveryModes, category, categories, level, durationMinutes, unlockPricePoints, modelLabels, previewSteps, thumbnailUrl = null, bannerUrl, coverFocus, purchaseCount = null, recommendationWeight = 0, visualTone, icon }) => ({
     id, versionId, title, subtitle, type: courseType, permittedDeliveryModes, category, categories, level, durationMinutes,
-    unlockPricePoints, modelLabels, previewSteps, thumbnailUrl, bannerUrl, coverFocus, purchaseCount, visualTone, icon,
+    unlockPricePoints, modelLabels, previewSteps, thumbnailUrl, bannerUrl, coverFocus, purchaseCount, recommendationWeight,
+    visualTone, icon,
   }));
   const nextOffset = offset + pageItems.length;
 
@@ -328,6 +333,20 @@ export function createApiServer({ catalog = DEFAULT_CATALOG, accountReader, plat
         return json(res,Number.isInteger(upstream)&&upstream>=400?upstream:503,{
           error:{code:error.code||'SNAPSHOT_DOWNLOAD_FAILED',message:error.message||'工程快照下载失败'},
         });
+      }
+    }
+    if (url.pathname === '/api/v1/course-favorites' && ['GET','POST'].includes(req.method)) {
+      try {
+        if (origin && !allowed.has(origin)) return json(res,403,{error:{code:'ORIGIN_DENIED'}});
+        if (!platform?.favorites || !platform?.setFavorite) return json(res,503,{error:{code:'FAVORITES_UNAVAILABLE',message:'收藏服务待接入'}});
+        const principal=await sessionPrincipal(req,identity);
+        if(!principal?.userId)return json(res,401,{error:{code:'SESSION_REQUIRED',message:'请先登录'}});
+        if(req.method==='GET')return json(res,200,{data:{favorites:platform.favorites(principal.userId)}});
+        const data=await platform.setFavorite(principal.userId,await readBody(req));
+        return json(res,200,{data});
+      } catch (error) {
+        const known=error instanceof CourseProblem;
+        return json(res,known?error.status:503,{error:{code:'FAVORITE_ACTION_FAILED',message:known?error.message:'收藏服务暂不可用'}});
       }
     }
     if (await handleCourseAction(req,res,{path:url.pathname, allowed, identity, platform, json})) return;

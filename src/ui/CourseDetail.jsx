@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import DOMPurify from "dompurify";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -11,7 +12,20 @@ import { grantForCourse } from "../data/account.js";
 import { courseClient } from "../services/courseClient.js";
 import { localWorkshop } from "../services/learningAccount.js";
 import { loadCourseDetail } from "../services/courseCatalog.js";
-import { Favorite, Media, purchases, typeName } from "./CourseParts.jsx";
+import { Favorite, Media, purchases } from "./CourseParts.jsx";
+
+const COURSE_HTML_POLICY = {
+  USE_PROFILES: { html: true },
+  ADD_TAGS: ["video", "source"],
+  ADD_ATTR: ["controls", "playsinline", "poster", "preload", "muted", "loop"],
+  FORBID_TAGS: ["style", "script", "iframe", "object", "embed", "form", "input", "button", "textarea", "select"],
+  FORBID_ATTR: ["style"],
+  ALLOW_DATA_ATTR: false,
+};
+function sanitizeCourseHtml(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  return DOMPurify.sanitize(value, COURSE_HTML_POLICY);
+}
 
 function Gallery({ images, title }) {
   const [index, setIndex] = useState(0);
@@ -155,7 +169,6 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
   const hasValue = (value) => value != null && String(value).trim() !== "" && !unavailableValues.has(String(value).trim());
   const rows = [
     ["课程分类", (item.categories?.length ? item.categories : [item.category]).join("、")],
-    ["课程类型", typeName(item)],
     ["课程难度", item.level],
     ["购买次数", purchases(item)],
   ].filter(([, value]) => hasValue(value));
@@ -204,7 +217,7 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
                   {detail.introHtml ? (
                     <div
                       className="rich-course-intro"
-                      dangerouslySetInnerHTML={{ __html: detail.introHtml }}
+                      dangerouslySetInnerHTML={{ __html: sanitizeCourseHtml(detail.introHtml) }}
                     />
                   ) : (
                     <>

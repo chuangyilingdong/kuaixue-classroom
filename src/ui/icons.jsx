@@ -1,6 +1,7 @@
 import ArrowLeftIcon from '@icon-park/react/es/icons/ArrowLeft';
 import ArrowRightIcon from '@icon-park/react/es/icons/ArrowRight';
 import BookIcon from '@icon-park/react/es/icons/BookOpen';
+import BookshelfIcon from '@icon-park/react/es/icons/Bookshelf';
 import LeftIcon from '@icon-park/react/es/icons/Left';
 import RightIcon from '@icon-park/react/es/icons/Right';
 import TimeIcon from '@icon-park/react/es/icons/Time';
@@ -40,6 +41,7 @@ function appIcon(Component) {
 export const ArrowLeft = appIcon(ArrowLeftIcon);
 export const ArrowRight = appIcon(ArrowRightIcon);
 export const BookOpen = appIcon(BookIcon);
+export const Bookshelf = appIcon(BookshelfIcon);
 export const ChevronLeft = appIcon(LeftIcon);
 export const ChevronRight = appIcon(RightIcon);
 export const Clock3 = appIcon(TimeIcon);

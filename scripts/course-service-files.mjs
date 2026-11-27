@@ -22,6 +22,7 @@ export const courseServiceFiles = [
   'integrations/main-site-admin/WorkspaceRecipe.jsx',
   'integrations/vibecoding/main-site-tickets.mjs',
   'integrations/vibecoding/runtime-broker.mjs',
+  'integrations/vibecoding/deploy/aicyld-kuaixue-large-model-memory.conf',
   'shared/course-asset-url.mjs',
   'shared/local-snapshot.mjs',
   'shared/catalog-categories.mjs',

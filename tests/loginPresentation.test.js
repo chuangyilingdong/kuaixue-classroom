@@ -21,7 +21,10 @@ test('the hosted desktop sign-in receives a silent looping video and the bundled
   assert.equal(styles.length, 2);
   assert.ok(styles[0].includes('Noto Sans SC'));
   assert.ok(styles[1].includes('46%'));
-  assert.ok(styles[1].includes('object-fit: contain'));
+  assert.ok(styles[1].includes('object-fit: cover'));
+  assert.ok(styles[1].includes('width: 100%'));
+  assert.ok(styles[1].includes('min-height: 100dvh'));
+  assert.ok(styles[1].includes('border-radius: 0'));
   assert.equal(scripts.length,1);
   assert.ok(scripts[0].includes("URL.createObjectURL(new Blob"));
   assert.ok(!scripts[0].includes('data:video/mp4;base64,'));

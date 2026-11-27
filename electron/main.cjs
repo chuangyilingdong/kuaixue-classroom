@@ -1,14 +1,25 @@
 require('./process-pipe-guard.cjs').guardProcessPipes(process);
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, crashReporter } = require("electron");
 const path = require("node:path");
 const {createHash}=require('node:crypto');
 const { pathToFileURL } = require("node:url");
 const fsp=require('node:fs/promises');
 const {localProjectStatus,projectPaths,writeSnapshotMetadata}=require('./local-project.cjs');
 const {installCourseBrowserWindow,registerCourseBrowserIpc}=require('./course-browser.cjs');
+const {createDiagnostics}=require('./diagnostics.cjs');
+const {createRecoveryStore}=require('./recovery-store.cjs');
 const classroomWindows = new Set();
+const confirmedClose = new WeakSet();
+const closeRequests = new Map();
+let updateController = null;
+let diagnostics = null;
+let recoveryStore = null;
 const dist = path.resolve(__dirname, '../dist');
-const {readFileSync} = require('node:fs');
+const {readFileSync,mkdirSync} = require('node:fs');
+app.setName("快学课堂");
+if (!app.commandLine.hasSwitch("user-data-dir")) {
+  app.setPath("userData", path.join(app.getPath("appData"), "KuaixueClassroom"));
+}
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) {
   app.quit();
@@ -21,6 +32,9 @@ if (!singleInstance) {
     window.focus();
   });
 }
+const crashDumps = path.join(app.getPath('userData'), 'crash-dumps');
+mkdirSync(crashDumps, { recursive: true });
+app.setPath('crashDumps', crashDumps);
 const configFile = path.join(dist,'desktop-service.json');
 const config = require('node:fs').existsSync(configFile) ? JSON.parse(readFileSync(configFile,'utf8')) : {};
 let workspaceRootsCache=null;
@@ -81,8 +95,51 @@ function workshop() {
 }
 function trustedWindow(event, windows) {
   const win = BrowserWindow.fromWebContents(event.sender);
+  const trustedEntry = process.env.KUAIXUE_DEV_URL || classroomEntry;
   if (!windows.has(win) || event.senderFrame !== event.sender.mainFrame ||
-      event.senderFrame.url.split(/[?#]/)[0] !== classroomEntry) throw new Error('仅限本地快学窗口');
+      event.senderFrame.url.split(/[?#]/)[0] !== trustedEntry.split(/[?#]/)[0]) throw new Error('仅限本地快学窗口');
+  return win;
+}
+function diagnosticError(error) {
+  return { name:String(error?.name||'Error').slice(0,80), message:String(error?.message||error||'Unknown error').slice(0,2000),
+    stack:String(error?.stack||'').slice(0,12000) };
+}
+function requestSafeClose(window) {
+  if (!window || window.isDestroyed() || confirmedClose.has(window) || closeRequests.has(window)) return;
+  const timer = setTimeout(() => {
+    closeRequests.delete(window);
+    diagnostics?.append('warn','window.close-timeout',{webContentsId:window.webContents.id});
+    if (!window.isDestroyed()) { confirmedClose.add(window); window.destroy(); }
+  }, 12_000);
+  closeRequests.set(window,{timer});
+  diagnostics?.append('info','window.close-requested',{webContentsId:window.webContents.id});
+  window.webContents.send('app:close-request');
+}
+function settleClose(event, payload) {
+  const window = trustedWindow(event, classroomWindows);
+  const pending = closeRequests.get(window);
+  if (!pending) return { accepted:false, reason:'no-pending-request' };
+  clearTimeout(pending.timer);
+  closeRequests.delete(window);
+  if (payload?.ok === true) {
+    confirmedClose.add(window);
+    setImmediate(() => { if (!window.isDestroyed()) window.close(); });
+    return { accepted:true };
+  }
+  const detail = String(payload?.message || payload?.error || '作品尚未保存').slice(0, 1000);
+  diagnostics?.append('warn','window.close-blocked',{webContentsId:window.webContents.id,message:detail});
+  setImmediate(async () => {
+    const result = await dialog.showMessageBox(window,{type:'warning',title:'作品尚未安全保存',
+      message:'当前作品保存失败。直接关闭可能丢失最新修改。',detail,
+      buttons:['返回保存','仍然关闭'],defaultId:0,cancelId:0,noLink:true});
+    if (result.response === 1) {
+      confirmedClose.add(window);
+      if (!window.isDestroyed()) window.destroy();
+    } else if (!window.isDestroyed()) {
+      window.webContents.send('app:close-cancelled');
+    }
+  }).catch(error => diagnostics?.append('error','window.close-dialog-failed',diagnosticError(error)));
+  return { accepted:false, prompt:'shown' };
 }
 function register(scope, windows, handlers) {
   for (const [action, handle] of Object.entries(handlers)) {
@@ -112,6 +169,35 @@ register('workshop', classroomWindows, {
 registerCourseBrowserIpc({
   ipcMain,
   trustedWindow:event=>trustedWindow(event,classroomWindows),
+});
+ipcMain.handle('app:close-result', settleClose);
+ipcMain.handle('app:version',event=>{
+  trustedWindow(event,classroomWindows);
+  return app.getVersion();
+});
+ipcMain.handle('recovery:list', event => {
+  trustedWindow(event,classroomWindows);
+  return recoveryStore.list();
+});
+ipcMain.handle('recovery:save', (event,draft) => {
+  trustedWindow(event,classroomWindows);
+  return recoveryStore.save(draft);
+});
+ipcMain.handle('recovery:clear', (event,request) => {
+  trustedWindow(event,classroomWindows);
+  return recoveryStore.clear(request?.runId,request?.mode);
+});
+ipcMain.handle('diagnostics:log', (event,payload) => {
+  trustedWindow(event,classroomWindows);
+  const level = ['debug','info','warn','error','fatal'].includes(payload?.level) ? payload.level : 'error';
+  return diagnostics.append(level,String(payload?.event||'renderer.event'),{
+    source:'renderer', message:String(payload?.message||'').slice(0,8000),
+    stack:String(payload?.stack||'').slice(0,16000), url:String(payload?.url||'').slice(0,2000),
+  });
+});
+ipcMain.handle('diagnostics:export', event => {
+  trustedWindow(event,classroomWindows);
+  return diagnostics.exportLogs();
 });
 const localHosts = new Map();
 const courseLocalHosts = new Map();
@@ -335,10 +421,22 @@ ipcMain.handle('account:cancel-login',event => {
   trustedWindow(event,classroomWindows);
   require('./desktop-login.cjs').cancelLogin(BrowserWindow.fromWebContents(event.sender));
 });
-app.setName("快学课堂");
-if (!app.commandLine.hasSwitch("user-data-dir")) {
-  app.setPath("userData", path.join(app.getPath("appData"), "KuaixueClassroom"));
-}
+ipcMain.handle('updates:check',event => {
+  trustedWindow(event,classroomWindows);
+  return updateController?.check({manual:true}) || {status:'disabled',message:'更新模块尚未就绪'};
+});
+ipcMain.handle('updates:state',event => {
+  trustedWindow(event,classroomWindows);
+  return updateController?.getState() || {status:'idle',currentVersion:app.getVersion(),message:''};
+});
+ipcMain.handle('updates:download',event => {
+  trustedWindow(event,classroomWindows);
+  return updateController?.download({manual:true}) || {status:'disabled',message:'更新模块尚未就绪'};
+});
+ipcMain.handle('updates:install',event => {
+  trustedWindow(event,classroomWindows);
+  return updateController?.install() === true;
+});
 const integrated = process.platform === "win32";
 function overlay(theme) {
   return { color: "#00000000", symbolColor: theme === "light" ? "#777b85" : "#d3d5dd", height: 32 };
@@ -364,13 +462,34 @@ function createWindow() {
   const windows = classroomWindows;
   windows.add(window);
   installCourseBrowserWindow(window);
+  diagnostics?.watchWindow(window);
   const owner = window.webContents.id;
-  window.on("closed", () => {endHost(owner);endCourseLocal(owner);windows.delete(window);});
+  window.on('close', event => {
+    if (confirmedClose.has(window)) return;
+    event.preventDefault();
+    requestSafeClose(window);
+  });
+  window.on("closed", () => {
+    const pending = closeRequests.get(window);
+    if (pending) clearTimeout(pending.timer);
+    closeRequests.delete(window);
+    endHost(owner);endCourseLocal(owner);windows.delete(window);
+  });
   window.webContents.on("render-process-gone", () => {endHost(owner);endCourseLocal(owner);});
   window.setMenuBarVisibility(false);
+  const classroomSession=window.webContents.session;
+  classroomSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+  classroomSession.setPermissionCheckHandler(()=>false);
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
+  });
+  window.webContents.on('will-navigate',(event,url)=>{
+    const devUrl=process.env.KUAIXUE_DEV_URL;
+    const allowedEntry=(devUrl||classroomEntry).split(/[?#]/)[0];
+    if(url.split(/[?#]/)[0]===allowedEntry)return;
+    event.preventDefault();
+    if(/^https?:\/\//i.test(url))void shell.openExternal(url);
   });
   const devUrl = process.env.KUAIXUE_DEV_URL;
   if (devUrl) void window.loadURL(devUrl);
@@ -380,17 +499,44 @@ function createWindow() {
       .catch(error => console.error("Unable to open classroom window:", error.message));
   }
 }
-if (singleInstance) app.whenReady().then(() => {
+function configureAutoUpdates() {
+  const {autoUpdater} = require('electron-updater');
+  updateController = require('./updater.cjs').createUpdateController({
+    app,
+    autoUpdater,
+    dialog,
+    getWindows: () => [...classroomWindows],
+    channel:process.env.KUAIXUE_UPDATE_CHANNEL||config.update?.channel,
+    rolloutPercent:process.env.KUAIXUE_UPDATE_ROLLOUT_PERCENT??config.update?.rolloutPercent,
+    minimumVersion:process.env.KUAIXUE_UPDATE_MIN_VERSION||config.update?.minimumVersion,
+    disabled:process.env.KUAIXUE_UPDATE_DISABLED?process.env.KUAIXUE_UPDATE_DISABLED==='1':config.update?.disabled==='1',
+    allowDowngrade:process.env.KUAIXUE_UPDATE_ALLOW_DOWNGRADE?process.env.KUAIXUE_UPDATE_ALLOW_DOWNGRADE==='1':config.update?.allowDowngrade==='1',
+    promptOnDownloaded:process.env.KUAIXUE_UPDATE_PROMPT!=='0',
+    feedUrl:process.env.KUAIXUE_UPDATE_URL||config.update?.url||undefined,
+  });
+  updateController.start();
+}
+if (singleInstance) app.whenReady().then(async () => {
+  diagnostics = createDiagnostics({app,dialog,getWindows:()=>[...classroomWindows]});
+  diagnostics.install();
+  recoveryStore = createRecoveryStore(app.getPath('userData'));
+  crashReporter.start({uploadToServer:false,compress:true,companyName:'Kuaixue',productName:'快学课堂'});
   if (process.platform === 'win32') app.setAppUserModelId('com.kuaixue.classroom');
-  if (config.integrated) protocol.handle('kuaixue', request => {
+  if (config.integrated) protocol.handle('kuaixue', async request => {
     const url = new URL(request.url);
     if (url.host !== 'classroom' || request.method !== 'GET') return new Response(null,{status:404});
     const file = path.resolve(dist,'.' + decodeURIComponent(url.pathname));
     const relative = path.relative(dist,file);
     if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return new Response(null,{status:404});
-    return net.fetch(pathToFileURL(file).href);
+    const response = await net.fetch(pathToFileURL(file).href);
+    const headers = new Headers(response.headers);
+    headers.set('X-Content-Type-Options','nosniff');
+    headers.set('Referrer-Policy','no-referrer');
+    return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
   });
   createWindow();
+  configureAutoUpdates();
   app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
+app.on('before-quit', () => updateController?.stop());
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

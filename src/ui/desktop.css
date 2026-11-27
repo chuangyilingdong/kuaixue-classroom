@@ -34,6 +34,7 @@ button:disabled {
 .desktop {
   --bg: #161822;
   --rail: #1e202b;
+  --rail-background: linear-gradient(180deg, #2a2527 0%, #22232c 44%, #1e202b 100%);
   --surface: #242631;
   --panel: #1a1e29;
   --hover: #303440;
@@ -53,6 +54,7 @@ button:disabled {
 .desktop[data-theme="light"] {
   --bg: #f1f2f5;
   --rail: #fafbfc;
+  --rail-background: linear-gradient(180deg, #fffefa 0%, #fafbfc 58%, #f4f5f7 100%);
   --surface: #fff;
   --panel: #f9fafc;
   --hover: #e6e8ed;
@@ -80,7 +82,7 @@ button:disabled {
   display: flex;
   align-items: center;
   flex-direction: column;
-  background: var(--rail);
+  background: var(--rail-background);
   border-right: 1px solid var(--line);
 }
 .brand {
@@ -125,6 +127,16 @@ button:disabled {
   height: 27px;
   border-radius: 2px;
   background: #ffcf3e;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rail-btn[aria-current="page"] .i-icon {
+    transform-origin: 50% 50%;
+    animation: kx-nav-flip 180ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+@keyframes kx-nav-flip {
+  from { transform: rotateY(0deg); }
+  to { transform: rotateY(360deg); }
 }
 .rail nav button:nth-child(3) {
   margin-top: 20px;
@@ -290,6 +302,39 @@ button:disabled {
 .theme-options [aria-pressed="true"] {
   color: var(--accent);
   background: var(--hover);
+}
+.settings-update-row {
+  gap: 12px;
+}
+.settings-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-update-status {
+  color: var(--sub);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.settings-update-status.is-downloaded,
+.settings-update-status.is-up-to-date {
+  color: var(--accent);
+}
+.settings-update-status.is-error {
+  color: #f09082;
+}
+.settings-update-actions button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--ink);
+  font-size: 11px;
+}
+.settings-update-actions button:hover:not(:disabled) {
+  border-color: var(--sub);
 }
 .home-view {
   min-height: 100%;
@@ -508,7 +553,7 @@ button:disabled {
   position: relative;
 }
 .home-shelf header {
-  justify-content: space-between;
+  justify-content: flex-end;
   margin: 0 0 13px;
 }
 .home-shelf h2,
@@ -527,6 +572,19 @@ button:disabled {
   color: #dedfda;
   gap: 7px;
   font-size: 12px;
+}
+.home-shelf .shelf-all {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ffffff24;
+  border-radius: 50%;
+  background: #101111a8;
+}
+.home-shelf .shelf-all:hover {
+  background: #ffffff18;
 }
 .poster-row {
   display: flex;
@@ -625,6 +683,9 @@ button:disabled {
 .library-identity {
   gap: 14px;
 }
+.library-head .library-identity {
+  min-height: 54px;
+}
 .book-emblem {
   width: 54px;
   height: 54px;
@@ -716,6 +777,8 @@ button:disabled {
   border-radius: 8px;
   background: var(--surface);
   border: 1px solid var(--line);
+  overflow: hidden;
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 .course-card:hover {
   border-color: var(--sub);
@@ -726,6 +789,10 @@ button:disabled {
   text-align: left;
   padding: 0;
   border-radius: inherit;
+  overflow: hidden;
+}
+.card-open:focus-visible {
+  outline-offset: -3px;
 }
 .card-cover {
   display: block;
@@ -733,6 +800,21 @@ button:disabled {
   aspect-ratio: 16/9;
   object-fit: cover;
   border-radius: 7px 7px 0 0;
+  transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), filter 180ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .course-card:hover {
+    background: var(--hover);
+  }
+  .course-card:hover .card-cover {
+    transform: scale(1.045);
+    filter: brightness(1.08);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-cover {
+    transition: filter 180ms ease;
+  }
 }
 .card-body {
   display: grid;
@@ -1405,3 +1487,35 @@ button:disabled {
 .poster-copy strong { color: #fff; font-size: 13px; }
 .poster-copy small { color: #f3f3f5; font-size: 11px; }
 .poster[aria-pressed="true"] .poster-copy strong { color: #ffe287; }
+
+/* Reliability, recovery and diagnostics */
+.fatal-error{min-height:100vh;display:grid;place-items:center;padding:32px;background:var(--kx-bg,#0b0c0d);color:var(--kx-text,#f4f5f7)}
+.fatal-error-card{width:min(620px,100%);padding:34px;border:1px solid var(--kx-line,#303237);border-radius:18px;background:var(--kx-panel,#151719);box-shadow:0 24px 80px rgba(0,0,0,.28)}
+.fatal-error-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:#9c3d32;color:#fff;font:700 24px/1 system-ui}
+.fatal-error-card h1{margin:18px 0 8px;font-size:26px}
+.fatal-error-card p{margin:0;color:var(--kx-muted,#9da1a8);line-height:1.7}
+.fatal-error-card pre{max-height:160px;overflow:auto;margin:20px 0;padding:14px;border-radius:10px;background:rgba(0,0,0,.22);color:#f0b5aa;white-space:pre-wrap}
+.fatal-error-card>div{display:flex;gap:10px;flex-wrap:wrap}
+.fatal-error-card button,.settings-text-button{border:1px solid var(--kx-line,#34373c);border-radius:8px;background:var(--kx-raised,#22252a);color:inherit;padding:9px 14px;cursor:pointer}
+.fatal-error-card small{display:block;margin-top:12px;color:var(--kx-muted,#9da1a8)}
+.home-resume{display:grid;gap:10px;margin:16px 0 20px}
+.recovery-card{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:14px 16px;border:1px solid rgba(239,173,84,.28);border-radius:12px;background:rgba(44,35,23,.72);backdrop-filter:blur(16px)}
+.recovery-card>div:first-child{display:grid;gap:4px;min-width:0}
+.recovery-card small,.recent-course small{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#e3a95b}
+.recovery-card strong,.recent-course strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recovery-card span{font-size:11px;color:var(--kx-muted,#a1a4aa)}
+.recovery-card>div:last-child{display:flex;gap:8px;flex:none}
+.recovery-card button{border:1px solid rgba(255,255,255,.14);border-radius:7px;background:#e6a34a;color:#1d160d;padding:8px 12px;font-weight:650;cursor:pointer}
+.recovery-card button.quiet{background:transparent;color:inherit;font-weight:500}
+.recovery-card button:disabled{opacity:.6;cursor:wait}
+.recent-course{display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:center;gap:14px;width:min(440px,100%);padding:10px 14px 10px 10px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(18,20,23,.72);color:inherit;text-align:left;cursor:pointer;backdrop-filter:blur(18px)}
+.recent-course:hover{border-color:rgba(255,255,255,.24);background:rgba(28,31,35,.82)}
+.recent-course-cover{display:grid;place-items:center;width:52px;height:42px;overflow:hidden;border-radius:8px;background:rgba(255,255,255,.07)}
+.recent-course-cover img{width:100%;height:100%;object-fit:cover}
+.recent-course>span:nth-child(2){display:grid;gap:3px;min-width:0}
+.recent-course strong{font-size:13px}
+.settings-text-button{padding:5px 9px;font-size:11px}
+.course-browser-resizer:focus-visible{outline:2px solid #e5a34b;outline-offset:-2px;background:rgba(229,163,75,.2)}
+@media(max-width:720px){.recovery-card{align-items:flex-start;flex-direction:column}.recovery-card>div:last-child{width:100%}.recovery-card button{flex:1}}
+
+.route-loading{display:grid;place-items:center;min-height:55vh;color:var(--kx-muted,#9da1a8)}

@@ -57,19 +57,25 @@ export function createMainSiteModelGateway({
     return {baseUrl,token:payload.data.token};
   }
 
-  async function chat(context,message) {
+  async function chat(context,message,trace={}) {
     const grant=await issue(context);
-    return fetchImpl(`${grant.baseUrl}/chat/completions`,{
+    let body=JSON.stringify(message);
+    message=null;
+    const queryId=String(trace.queryId||'').replace(/[\r\n]/g,'').slice(0,128);
+    const request=fetchImpl(`${grant.baseUrl}/chat/completions`,{
       method:'POST',
       headers:{
         Accept:'application/json',
         'Content-Type':'application/json',
         Authorization:`Bearer ${grant.token}`,
+        ...(queryId?{'X-Query-Id':queryId}:{}),
       },
-      body:JSON.stringify(message),
+      body,
       redirect:'error',
       signal:AbortSignal.timeout(200_000),
     });
+    body='';
+    return request;
   }
 
   return {issue,chat};

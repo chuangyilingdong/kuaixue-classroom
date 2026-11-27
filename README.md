@@ -83,3 +83,41 @@ node scripts/build-vibe-workbench.mjs 'E:/灵动ai客户端'
 node scripts/build-vibe-local.mjs 'E:/灵动ai客户端'
 pnpm package:win:dir
 ```
+
+## 稳定性、更新与发布
+
+- 关闭主窗口时，主进程先向渲染器发起安全关闭请求；渲染器保存当前工作区并写入本机恢复草稿，再确认关闭。12 秒无响应时主进程会记录诊断并强制退出，避免无法关闭窗口。
+- 未完成工作会定期写入 `%APPDATA%/KuaixueClassroom/recovery-drafts.json`。下次启动首页会显示“恢复草稿”入口。诊断日志位于 `%APPDATA%/KuaixueClassroom/diagnostics/desktop.log`，可在设置中导出。
+- 自动更新默认不静默下载。发现新版本后由用户确认下载，支持 stable/beta 通道、灰度百分比、最低版本、停用开关与显式降级开关。
+- 课程目录和账户信息会保留最近一次成功同步的本地快照；断网时可打开最近一次课程库和已解锁课程。
+- 收藏已接入服务端 `GET/POST /api/v1/course-favorites`，首次升级会把本机收藏迁移到账号，之后跨设备同步。
+- 课程发布新版本后，首次进入新版本会继承同课程上一版本已保存的画布、Vibe 工程快照和有效步骤进度；生成状态按课程跨版本幂等恢复，避免作品清空或重复扣费。
+- 主界面生产构建注入严格 CSP；课程富文本在渲染端使用 DOMPurify 二次清洗。
+
+```powershell
+pnpm test
+pnpm test:e2e
+pnpm audit --audit-level high
+pnpm verify:release-assets
+pnpm verify:update-feed
+```
+
+正式发布资源由锁定的 ZCode 上游提交重新生成：
+
+```powershell
+$env:KUAIXUE_ZCODE_CLIENT_ROOT='E:/灵动ai客户端'
+pnpm build:release-assets
+pnpm package:win:official
+```
+
+`release-assets.lock.json` 固定上游提交和版本；资源生成后会生成 `release/release-assets-manifest.json`，包含文件清单与关键运行时哈希。CI 配置位于 `.github/workflows/ci.yml`，正式打包使用 `.github/workflows/release.yml` 的专用 Windows 发布机。
+
+真实升级闭环通过以下门禁执行，详见 `docs/发布与更新验收.md`：
+
+```powershell
+$env:KUAIXUE_UPDATE_E2E='1'
+$env:KUAIXUE_INSTALLED_EXE='C:/Program Files/快学课堂/快学课堂.exe'
+$env:KUAIXUE_EXPECTED_VERSION='0.1.4'
+$env:KUAIXUE_UPDATE_E2E_URL='https://staging.example/updates/kuaixue/stable'
+pnpm test:e2e:update
+```

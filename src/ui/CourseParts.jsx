@@ -20,7 +20,7 @@ export function matchesQuery(course, query) {
     .toLowerCase()
     .includes(query.trim().toLowerCase());
 }
-export function Media({ src, alt = "", className = "", lazy = false, position }) {
+export function Media({ src, alt = "", className = "", lazy = true, position, priority = false }) {
   const [failed, setFailed] = useState(null);
   if (!src || src === failed)
     return (
@@ -38,7 +38,9 @@ export function Media({ src, alt = "", className = "", lazy = false, position })
       style={position ? { objectPosition: position } : undefined}
       src={src}
       alt={alt}
-      loading={lazy ? "lazy" : "eager"}
+      loading={priority ? "eager" : lazy ? "lazy" : "eager"}
+      fetchPriority={priority ? "high" : "auto"}
+      decoding="async"
       draggable={false}
       onError={() => setFailed(src)}
     />

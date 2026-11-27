@@ -3,7 +3,7 @@ import {CourseCanvas} from '../../vendor/academy-canvas/CourseCanvas.jsx';
 import {courseClient} from '../services/courseClient.js';
 import CourseBrowserPane from './CourseBrowserPane.jsx';
 import {normalizeCourseBrowserUrl} from './courseBrowserUrl.js';
-import { ArrowLeft } from './icons.jsx';
+import { ArrowLeft, ArrowRight } from './icons.jsx';
 
 function uploadPreviewAsset(file) {
   if (file.size > 1_500_000) return Promise.reject(new Error('本机演示素材需小于 1.5 MiB，联网课程支持更大的素材。'));
@@ -30,11 +30,31 @@ function cleanCanvasWork(work) {
   return nodes.length === work.nodes.length ? work : {...work, nodes, edges};
 }
 
-export default function CourseRun({run,close,saveBeforeLeaving}) {
+export default function CourseRun({run,close,saveBeforeLeaving,saveDraftBeforeClose,onSwitch,userId='',onRecoveryDraftConsumed}) {
   const canvas = run.mode === 'CANVAS';
-  const [initial] = useState(() => cleanCanvasWork(run.work ?? run.course.canvasSnapshot ?? {nodes:[],edges:[]}));
+  const [initial,setInitial] = useState(() => cleanCanvasWork(run.work ?? run.course.canvasSnapshot ?? {nodes:[],edges:[]}));
+  const [canvasRevision,setCanvasRevision] = useState(0);
   const work = useRef(initial), revision = useRef(run.revision), pending = useRef(false), quotes = useRef(new Map());
+  const draftDirty = useRef(Boolean(run.recoveryDraftId)), draftPending = useRef(false), consumedDraftKey = useRef('');
   const [notice,setNotice] = useState(''), [busy,setBusy] = useState(false);
+  useEffect(()=>{
+    if(!canvas||initial.nodes?.length||!window.kuaixueDesktop?.recovery?.list)return undefined;
+    let active=true;
+    window.kuaixueDesktop.recovery.list().then(drafts=>{
+      const match=(Array.isArray(drafts)?drafts:[]).filter(draft=>draft?.mode==='CANVAS'&&draft.courseId===run.course.id&&
+        draft.runId!==run.id&&draft.work?.nodes?.length&&(!draft.userId||!userId||draft.userId===userId))
+        .sort((a,b)=>Date.parse(b.capturedAt||0)-Date.parse(a.capturedAt||0))[0];
+      if(!active||!match)return;
+      const restored=cleanCanvasWork(match.work);
+      work.current=restored;draftDirty.current=true;
+      consumedDraftKey.current=match.runId+'/'+match.mode;
+      setInitial(restored);setCanvasRevision(value=>value+1);
+      setNotice('已恢复本课程旧版本的本机草稿，请检查内容后保存。');
+      onRecoveryDraftConsumed?.({runId:match.runId,mode:match.mode});
+    }).catch(()=>{});
+    return ()=>{active=false;};
+  },[canvas,initial.nodes?.length,run.course.id,run.id,userId,onRecoveryDraftConsumed]);
+  const [switching,setSwitching] = useState(false);
   const [frameUrl,setFrameUrl] = useState(canvas ? null : run.lease ? run.frameUrl : null);
   const [workspaceState,setWorkspaceState] = useState(canvas || run.lease ? 'ready' : 'preparing');
   const [localLease,setLocalLease] = useState(null);
@@ -46,7 +66,7 @@ export default function CourseRun({run,close,saveBeforeLeaving}) {
   const localLeaseRef = useRef(null);
   const gatewayRef = useRef(null);
   const frameRef = useRef(null);
-  const onChange = useCallback(snapshot => {work.current=snapshot;},[]);
+  const onChange = useCallback(snapshot => {work.current=snapshot;draftDirty.current=true;},[]);
   const quoteGeneration = useCallback(async ({nodeId,modality,input}) => {
     return courseClient.quotePreview({id:run.id,nodeId,modality:modality==='MUSIC'?'AUDIO':modality,input});
   },[run.id]);
@@ -138,9 +158,11 @@ export default function CourseRun({run,close,saveBeforeLeaving}) {
         });
       } catch {}
     }
+    const refreshWhenVisible=()=>{if(document.visibilityState==='visible')void refreshUsage();};
     void refreshUsage();
-    const timer=setInterval(refreshUsage,1000);
-    return ()=>{cancelled=true;clearInterval(timer);};
+    const timer=setInterval(refreshWhenVisible,5000);
+    document.addEventListener('visibilitychange',refreshWhenVisible);
+    return ()=>{cancelled=true;clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible);};
   },[canvas,localLease,run.id]);
   useEffect(()=>{
     const frame=frameRef.current;
@@ -232,20 +254,45 @@ export default function CourseRun({run,close,saveBeforeLeaving}) {
     window.addEventListener('message',workbenchPreview);
     return ()=>window.removeEventListener('message',workbenchPreview);
   },[frameUrl]);
-  const save = useCallback(async () => {
+  const persistDraft = useCallback(async () => {
+    if(draftPending.current||!window.kuaixueDesktop?.recovery?.save) return null;
+    if(canvas&&!draftDirty.current) return null;
+    if(!canvas&&!localDirectory&&!run.lease) return null;
+    draftPending.current=true;
+    try {
+      const draft=await window.kuaixueDesktop.recovery.save({
+        runId:run.id,courseId:run.course.id,versionId:run.course.versionId,mode:run.mode,title:run.course.title,userId,
+        ...(canvas?{work:cleanCanvasWork(work.current)}:{directory:localDirectory||''}),
+      });
+      draftDirty.current=false;
+      return draft;
+    } finally { draftPending.current=false; }
+  },[canvas,localDirectory,run,userId]);
+  useEffect(()=>{
+    if(!canvas)return undefined;
+    const timer=setInterval(()=>{if(draftDirty.current)void persistDraft().catch(error=>setNotice('自动保存草稿失败：'+error.message));},8000);
+    return ()=>clearInterval(timer);
+  },[canvas,persistDraft]);
+  const save = useCallback(async ({allowEmpty=false}={}) => {
     if (pending.current) return false;
     pending.current=true;setBusy(true);
     try {
       let previewError = '';
+      let hasLocalPreview = false;
       if(!canvas&&localLease) {
         const snapshot=await window.kuaixueDesktop?.vibe?.saveLocal({
           runId:run.id,lease:localLease,...(localDirectory?{directory:localDirectory}:{}),
         });
-        if(!snapshot?.html) throw new Error('本机工程尚未生成 index.html。');
+        hasLocalPreview=Boolean(snapshot?.html);
+        if(!hasLocalPreview&&!allowEmpty) throw new Error('本机工程尚未生成 index.html。');
       }
+      const cleanedWork=canvas?cleanCanvasWork(work.current):work.current;
       revision.current=await courseClient.save({id:run.id,mode:run.mode,revision:revision.current,completed:run.completed,
-        ...(canvas ? {work:work.current} : run.lease ? {lease:run.lease} : {})});
-      if (!canvas && localLease) {
+        ...(canvas ? {work:cleanedWork} : run.lease ? {lease:run.lease} : {})});
+      draftDirty.current=false;
+      void window.kuaixueDesktop?.recovery?.clear?.({runId:run.id,mode:run.mode})?.catch?.(()=>{});
+      if(consumedDraftKey.current){const [runId,mode]=consumedDraftKey.current.split('/');consumedDraftKey.current='';void window.kuaixueDesktop?.recovery?.clear?.({runId,mode})?.catch?.(()=>{});}
+      if (!canvas && localLease && hasLocalPreview) {
         try {
           await window.kuaixueDesktop.vibe.saveWorkPreview({
             runId: run.id, lease: localLease, ...(localDirectory ? { directory: localDirectory } : {}),
@@ -256,7 +303,24 @@ export default function CourseRun({run,close,saveBeforeLeaving}) {
     } catch(error) {setNotice(error.message);return false;}
     finally {pending.current=false;setBusy(false);}
   },[run,canvas,localDirectory,localLease]);
+  const alternateMode = canvas ? 'VIBECODING' : 'CANVAS';
+  const canSwitchWorkspace = typeof onSwitch === 'function' &&
+    run.course.permittedDeliveryModes?.includes('CANVAS') &&
+    run.course.permittedDeliveryModes?.includes('VIBECODING');
+  async function switchWorkspace(){
+    if(switching||busy||!canSwitchWorkspace) return;
+    setSwitching(true);
+    try {
+      if(!(await save({allowEmpty:true}))) return;
+      onSwitch(await courseClient.start(run.course.id,run.course.versionId,alternateMode));
+    } catch(error) {
+      setNotice(error.message);
+    } finally {
+      setSwitching(false);
+    }
+  }
   useLayoutEffect(()=>{saveBeforeLeaving.current=save;return ()=>{saveBeforeLeaving.current=null;};},[save,saveBeforeLeaving]);
+  useLayoutEffect(()=>{if(saveDraftBeforeClose)saveDraftBeforeClose.current=persistDraft;return ()=>{if(saveDraftBeforeClose)saveDraftBeforeClose.current=null;};},[persistDraft,saveDraftBeforeClose]);
   async function beforeGenerate({nodeId,modality,input}) {
     try {
       const offer=await courseClient.quote({id:run.id,nodeId,modality:modality==='MUSIC'?'AUDIO':modality,input});
@@ -266,9 +330,13 @@ export default function CourseRun({run,close,saveBeforeLeaving}) {
   return <section className="course-surface" aria-label={canvas?'学院画布工作区':'灵动 VibeCoding 工作区'}>
     <header className="course-caption"><button disabled={busy} onClick={async()=>{if(await save()) close();}}><ArrowLeft size={16} />返回课程</button>
       <span>{run.course.title}</span>
+      {canSwitchWorkspace ? <button className="course-mode-switch" disabled={busy||switching} onClick={switchWorkspace}
+        aria-label={canvas?'进入 VibeCoding 工作区':'进入画布工作区'} title={canvas?'进入 VibeCoding 工作区':'进入画布工作区'}>
+        {switching?'正在切换…':canvas?'进入 VibeCoding':'进入画布'}<ArrowRight size={14}/>
+      </button> : null}
       {!canvas&&localDirectory ? <button disabled={busy} onClick={()=>window.kuaixueDesktop?.vibe?.openLocalFolder({directory:localDirectory}).catch(error=>setNotice(error.message))}>打开工程目录</button> : null}
       <button disabled={busy} onClick={save}>保存作品</button><output aria-live="polite">{notice}</output></header>
-    {canvas ? <CourseCanvas course={run.course} initial={initial} onChange={onChange} beforeGenerate={beforeGenerate} quoteGeneration={quoteGeneration}
+    {canvas ? <CourseCanvas key={canvasRevision} course={run.course} initial={initial} onChange={onChange} beforeGenerate={beforeGenerate} quoteGeneration={quoteGeneration}
       recoverGeneration={recoverGeneration}
       onUploadFiles={uploadAsset}
       onGenerateNode={run.generationModes?.length ? ({nodeId})=>courseClient.generateTracked({id:run.id,nodeId,jobId:quotes.current.get(nodeId)}) : undefined}/>

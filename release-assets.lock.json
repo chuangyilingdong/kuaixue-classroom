@@ -1,0 +1,6 @@
+{
+  "zcodeClientRoot": "E:/灵动ai客户端",
+  "zcodeCommit": "336b7153120815fc87c5c5b6a10fa40d4f59045e",
+  "zcodeVersion": "0.16.9",
+  "notes": "Update this lock only after rebuilding and validating release/vibe-course-web and release/vibe-local-runtime."
+}

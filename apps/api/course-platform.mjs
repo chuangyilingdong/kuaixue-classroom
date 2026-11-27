@@ -36,6 +36,8 @@ export function openCoursePlatform(filename, {debitOrLookup, issueRuntimeTicket,
     CREATE TABLE IF NOT EXISTS kx_runs (id TEXT PRIMARY KEY, user TEXT NOT NULL, version TEXT NOT NULL,
       revision INTEGER NOT NULL, completed TEXT NOT NULL, canvas TEXT, UNIQUE(user,version));
     CREATE TABLE IF NOT EXISTS kx_workspaces_saved (run TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(run,mode));
+    CREATE TABLE IF NOT EXISTS kx_favorites (user TEXT NOT NULL, course TEXT NOT NULL,
+      created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user,course));
     CREATE TABLE IF NOT EXISTS kx_catalog_settings (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS kx_generation (id TEXT PRIMARY KEY, run TEXT NOT NULL, node TEXT NOT NULL, user TEXT NOT NULL,
       input TEXT NOT NULL, quote TEXT NOT NULL, status TEXT NOT NULL, result TEXT, provider_task TEXT);
@@ -219,11 +221,72 @@ export function openCoursePlatform(filename, {debitOrLookup, issueRuntimeTicket,
   function checkMode(user,course,mode) {
     if (!entitled(user,course.versionId) || !course.permittedDeliveryModes.includes(mode)) reject(403,'未获得此工作区的权益');
   }
+  function mergeCanvasWork(previous,template) {
+    if (!previous || !Array.isArray(previous.nodes) || !Array.isArray(previous.edges)) return null;
+    if (!template || !Array.isArray(template.nodes) || !Array.isArray(template.edges)) return previous;
+    const nodeIds=new Set(previous.nodes.map(node=>node?.id).filter(Boolean));
+    const nodes=[...previous.nodes,...template.nodes.filter(node=>node?.id&&!nodeIds.has(node.id))];
+    const finalIds=new Set(nodes.map(node=>node?.id).filter(Boolean));
+    const edgeKey=edge=>[edge?.source,edge?.target,edge?.sourceHandle||'',edge?.targetHandle||''].join('\u0000');
+    const edges=[...previous.edges];
+    const seen=new Set(edges.map(edgeKey));
+    for(const edge of template.edges){
+      const key=edgeKey(edge);
+      if(finalIds.has(edge?.source)&&finalIds.has(edge?.target)&&!seen.has(key)){seen.add(key);edges.push(edge);}
+    }
+    return {...previous,nodes,edges};
+  }
+  function prepareInheritedRun(user,course,versionId) {
+    return transaction(()=>{
+      const existing=db.prepare('SELECT * FROM kx_runs WHERE user=? AND version=?').get(user,versionId);
+      const existingSavedModes=existing?db.prepare('SELECT mode FROM kx_workspaces_saved WHERE run=?').all(existing.id).map(row=>row.mode):[];
+      const emptyExisting=Boolean(existing&&!existing.canvas&&existing.completed==='[]'&&!existingSavedModes.length);
+      if(existing&&!emptyExisting)return {row:existing,previous:null,created:false,savedModes:existingSavedModes};
+      const previous=db.prepare(`SELECT r.id,r.version,r.completed,r.canvas FROM kx_runs r JOIN kx_versions v USING(version)
+        WHERE r.user=? AND v.course=? AND r.version<>?
+          AND (r.canvas IS NOT NULL OR r.completed<>'[]' OR EXISTS(SELECT 1 FROM kx_workspaces_saved saved WHERE saved.run=r.id))
+        ORDER BY r.rowid DESC LIMIT 1`).get(user,course.id,versionId);
+      if(existing&&!previous)return {row:existing,previous:null,created:false,savedModes:[]};
+      const validSteps=new Set((course.steps||[]).map(step=>step.id));
+      const completed=previous?JSON.parse(previous.completed).filter(id=>validSteps.has(id)):[];
+      const previousCanvas=previous?.canvas?JSON.parse(previous.canvas):null;
+      const work=previousCanvas?mergeCanvasWork(previousCanvas,course.canvasSnapshot):null;
+      const id=existing?.id||randomUUID();
+      if(existing)db.prepare('UPDATE kx_runs SET completed=?,canvas=? WHERE id=?').run(JSON.stringify(completed),work?JSON.stringify(work):null,id);
+      else db.prepare("INSERT INTO kx_runs VALUES(?,?,?,0,?,?)").run(id,user,versionId,JSON.stringify(completed),work?JSON.stringify(work):null);
+      const savedModes=previous?db.prepare('SELECT mode FROM kx_workspaces_saved WHERE run=?').all(previous.id).map(row=>row.mode):[];
+      for(const savedMode of savedModes){
+        if(savedMode==='CANVAS')db.prepare('INSERT OR IGNORE INTO kx_workspaces_saved VALUES(?,?)').run(id,savedMode);
+      }
+      return {row:db.prepare('SELECT * FROM kx_runs WHERE id=?').get(id),previous,created:true,savedModes,work,backfilled:Boolean(existing)};
+    });
+  }
+  async function inheritVibeSnapshot(user,course,run,previous){
+    if(!previous||!downloadLocalSnapshot||!uploadLocalSnapshot)return false;
+    try{
+      const previousCourse=lookup(course.id,previous.version);
+      const source=await downloadLocalSnapshot({userId:user,runId:previous.id,courseId:course.id,versionId:previousCourse.versionId,mode:'VIBECODING'});
+      if(!Buffer.isBuffer(source?.bytes)||!source.bytes.length||!/^[a-f0-9]{64}$/.test(source.sha256))return false;
+      const copied=await uploadLocalSnapshotRecord(user,{runId:run.id,baseRevision:0,sha256:source.sha256,bytes:source.bytes});
+      if(!copied)return false;
+      db.prepare('UPDATE kx_runs SET revision=? WHERE id=?').run(copied.revision,run.id);
+      run.revision=copied.revision;
+      db.prepare('INSERT OR IGNORE INTO kx_workspaces_saved VALUES(?,?)').run(run.id,'VIBECODING');
+      return true;
+    }catch(error){
+      console.error('[kuaixue/course-platform] inherited Vibe snapshot failed',error?.message||error);
+      return false;
+    }
+  }
   async function start(user,{courseId,versionId,mode}) {
     const course = lookup(courseId,versionId);
     checkMode(user,course,mode);
-    db.prepare("INSERT INTO kx_runs VALUES(?,?,?,0,'[]',NULL) ON CONFLICT(user,version) DO NOTHING").run(randomUUID(),user,versionId);
-    const row = db.prepare('SELECT * FROM kx_runs WHERE user=? AND version=?').get(user,versionId);
+    const prepared=prepareInheritedRun(user,course,versionId);
+    let row=prepared.row;
+    if(prepared.created&&mode==='VIBECODING'&&prepared.savedModes.includes('VIBECODING')){
+      await inheritVibeSnapshot(user,course,row,prepared.previous);
+      row=db.prepare('SELECT * FROM kx_runs WHERE id=?').get(row.id);
+    }
     const run = {id:row.id,revision:row.revision,course,mode,completed:JSON.parse(row.completed),work:mode === 'CANVAS' && row.canvas ? JSON.parse(row.canvas) : null};
     run.generationModes = mode === 'CANVAS' && quoteGeneration && generateOrLookup ? generationModes(course) : [];
     if (mode === 'VIBECODING' && issueRuntimeTicket) {
@@ -246,6 +309,19 @@ export function openCoursePlatform(filename, {debitOrLookup, issueRuntimeTicket,
       db.prepare('INSERT OR IGNORE INTO kx_workspaces_saved VALUES(?,?)').run(id,mode);
       return {revision:revision+1};
     });
+  }
+  function favorites(user) {
+    return db.prepare('SELECT course,created FROM kx_favorites WHERE user=? ORDER BY created DESC,rowid DESC').all(user)
+      .map(row=>({courseId:String(row.course),createdAt:String(row.created)}));
+  }
+  function setFavorite(user,{courseId,favorite}) {
+    if(typeof courseId!=='string'||!courseId.trim()||courseId.length>160)reject(400,'课程编号无效');
+    const listing=db.prepare('SELECT 1 FROM kx_listings WHERE course=? AND visible=1').get(courseId);
+    if(!listing)reject(404,'课程不存在或已下架');
+    if(favorite===true)db.prepare('INSERT OR IGNORE INTO kx_favorites(user,course) VALUES(?,?)').run(user,courseId);
+    else if(favorite===false)db.prepare('DELETE FROM kx_favorites WHERE user=? AND course=?').run(user,courseId);
+    else reject(400,'收藏操作无效');
+    return {favorites:favorites(user)};
   }
   function works(user) {
     const rows=db.prepare(`SELECT kx_runs.id, course courseId, version versionId, body, completed, mode FROM kx_runs
@@ -402,7 +478,10 @@ export function openCoursePlatform(filename, {debitOrLookup, issueRuntimeTicket,
     const binding = generationBinding(course,nodeId,modality,input);
     if (!binding) reject(403,'本课未开放此框体的模型');
     const {modelId} = binding;
-    const pending = db.prepare("SELECT id,quote FROM kx_generation WHERE run=? AND node=? AND status='submitted'").get(id,nodeId);
+    const pending = db.prepare(`SELECT generated.id,generated.quote FROM kx_generation generated
+      JOIN kx_runs run ON run.id=generated.run JOIN kx_versions version ON version.version=run.version
+      WHERE generated.user=? AND version.course=? AND generated.node=? AND generated.status='submitted'
+      ORDER BY generated.rowid DESC LIMIT 1`).get(user,course.id,nodeId);
     if (pending) return {id:pending.id,points:JSON.parse(pending.quote).points,pending:true};
     const jobId = randomUUID();
     const job = {jobId,userId:user,runId:id,versionId:course.versionId,courseId:course.id,nodeId,modality,
@@ -415,14 +494,20 @@ export function openCoursePlatform(filename, {debitOrLookup, issueRuntimeTicket,
     return {id:jobId,points:offer.points,modelId,expiresAt:offer.expiresAt};
   }
   async function generate(user,{id,jobId}) {
-    generationContext(user,id);
+    const course=generationContext(user,id);
     const row = transaction(() => {
-      const job = db.prepare('SELECT * FROM kx_generation WHERE id=? AND run=? AND user=?').get(jobId,id,user);
+      const job = db.prepare(`SELECT generated.* FROM kx_generation generated
+        JOIN kx_runs run ON run.id=generated.run JOIN kx_versions version ON version.version=run.version
+        WHERE generated.id=? AND generated.user=? AND version.course=?`).get(jobId,user,course.id);
       if (!job) reject(403,'生成授权无效');
       if (job.status === 'failed') reject(409,'生成失败，已释放费用');
       if (job.status === 'quoted') {
         if (JSON.parse(job.quote).expiresAt <= Date.now()) reject(409,'报价已过期');
-        if (db.prepare("SELECT id FROM kx_generation WHERE run=? AND node=? AND status='submitted'").get(id,job.node)) reject(409,'节点已有生成任务');
+        const pending=db.prepare(`SELECT generated.id FROM kx_generation generated
+          JOIN kx_runs run ON run.id=generated.run JOIN kx_versions version ON version.version=run.version
+          WHERE generated.user=? AND version.course=? AND generated.node=? AND generated.status='submitted' AND generated.id<>?`)
+          .get(user,course.id,job.node,jobId);
+        if (pending) reject(409,'节点已有生成任务');
         db.prepare("UPDATE kx_generation SET status='submitted' WHERE id=?").run(jobId);
       }
       return job;
@@ -461,10 +546,12 @@ export function openCoursePlatform(filename, {debitOrLookup, issueRuntimeTicket,
     }
   }
   async function generationState(user,{id,nodeId}) {
-    generationContext(user,id);
+    const course=generationContext(user,id);
     if(typeof nodeId!=='string'||!nodeId.trim()||nodeId.length>150)reject(400,'生成节点无效');
-    const row=db.prepare(`SELECT id,status,provider_task,result FROM kx_generation
-      WHERE run=? AND node=? AND user=? ORDER BY rowid DESC LIMIT 1`).get(id,nodeId,user);
+    const row=db.prepare(`SELECT generated.id,generated.status,generated.provider_task,generated.result
+      FROM kx_generation generated JOIN kx_runs run ON run.id=generated.run
+      JOIN kx_versions version ON version.version=run.version
+      WHERE version.course=? AND generated.node=? AND generated.user=? ORDER BY generated.rowid DESC LIMIT 1`).get(course.id,nodeId,user);
     if(!row)return {jobId:null,status:'NONE',asset:null};
     return {
       jobId:row.id,
@@ -481,7 +568,7 @@ export function openCoursePlatform(filename, {debitOrLookup, issueRuntimeTicket,
   function revoke(orderId,transactionId) {
     return db.prepare("UPDATE kx_orders SET status='revoked' WHERE id=? AND receipt=? AND status='confirmed'").run(orderId,transactionId).changes;
   }
-  return {catalog,catalogCategories,saveCatalogCategories,detail,publish,hide,listGrants,purchase,start,save,works,workPreview,quote,generate,generationState,uploadAsset,asset,assetById,
+  return {catalog,catalogCategories,saveCatalogCategories,detail,publish,hide,listGrants,purchase,start,save,works,workPreview,favorites,setFavorite,quote,generate,generationState,uploadAsset,asset,assetById,
     localRuntime,uploadLocalSnapshot:uploadLocalSnapshotRecord,downloadLocalSnapshot:downloadLocalSnapshotRecord,
     revoke,hasRuntimeAccess,close:()=>db.close()};
 }

@@ -39,6 +39,7 @@ test("loads and normalizes the proposed service catalog contract", async () => {
           level: "Beginner",
           durationMinutes: 35,
           unlockPricePoints: 70,
+          recommendationWeight: 64,
           modelLabels: ["Image generation"],
           previewSteps: ["Plan", "Create"],
         }] } }),
@@ -73,6 +74,7 @@ test("loads and normalizes the proposed service catalog contract", async () => {
     bannerUrl: null,
     coverPosition: "50% 50%",
     purchaseCount: null,
+    recommendationWeight: 64,
     tone: "coral",
     icon: "film",
   });
@@ -378,4 +380,46 @@ test("desktop category reads keep configured order and report service errors and
     controller.abort();
     return {status:404};
   }}), error => error.name === "AbortError");
+});
+
+function cacheStorage() {
+  const values=new Map();
+  return {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value))};
+}
+
+test('catalog falls back to the last successful offline snapshot', async()=>{
+  const storage=cacheStorage();
+  let offline=false;
+  const fetchImpl=async url=>{
+    if(offline)throw new Error('offline');
+    return Response.json({data:url.endsWith('/categories')?{entries:[{id:'code',label:'代码',filterType:'mode',filterValue:'VIBECODING'}]}:{
+      items:[{id:'cached-course',title:'缓存课程',type:'VIBECODING',unlockPricePoints:3}],
+    }});
+  };
+  const online=await loadCourseCatalog({baseUrl:'https://kuaixue.test',fetchImpl,cacheStorage:storage});
+  assert.equal(online.source,'service');
+  offline=true;
+  const cached=await loadCourseCatalog({baseUrl:'https://kuaixue.test',fetchImpl,cacheStorage:storage});
+  assert.equal(cached.source,'cache');
+  assert.equal(cached.stale,true);
+  assert.equal(cached.courses[0].id,'cached-course');
+  assert.equal(cached.categories[0].id,'code');
+});
+
+test('course detail uses its own versioned offline snapshot', async()=>{
+  const storage=cacheStorage();
+  let offline=false;
+  const fetchImpl=async()=>{
+    if(offline)throw new Error('offline');
+    return Response.json({data:{course:{
+      id:'offline-detail',versionId:'v2',title:'离线详情',type:'CANVAS',unlockPricePoints:1,
+      learningObjectives:[],previewSteps:[],steps:[],assets:[],permittedDeliveryModes:['CANVAS'],
+    }}});
+  };
+  const online=await loadCourseDetail('offline-detail',{versionId:'v2',baseUrl:'https://kuaixue.test',fetchImpl,cacheStorage:storage});
+  assert.equal(online.versionId,'v2');
+  offline=true;
+  const cached=await loadCourseDetail('offline-detail',{versionId:'v2',baseUrl:'https://kuaixue.test',fetchImpl,cacheStorage:storage});
+  assert.equal(cached.id,'offline-detail');
+  assert.equal(cached.versionId,'v2');
 });

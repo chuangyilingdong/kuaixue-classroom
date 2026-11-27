@@ -2,6 +2,24 @@ import { courses as demoCourses, demoCourseDetails, normalizeCourseDetail, norma
 import { defaultCatalogCategories, normalizeCatalogEntries, validateCatalogCategories } from "../../shared/catalog-categories.mjs";
 
 export const catalogBaseUrl = String(import.meta.env?.VITE_KUAIXUE_API_BASE_URL || "").trim();
+const CATALOG_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
+
+function defaultCacheStorage() {
+  try { return globalThis.localStorage || null; } catch { return null; }
+}
+function readCache(storage, key) {
+  if (!storage) return null;
+  try {
+    const value = JSON.parse(storage.getItem(key));
+    if (!value || typeof value !== 'object' || !Number.isFinite(value.savedAt) ||
+        Date.now() - value.savedAt > CATALOG_CACHE_TTL) return null;
+    return value;
+  } catch { return null; }
+}
+function writeCache(storage, key, value) {
+  if (!storage) return;
+  try { storage.setItem(key, JSON.stringify({...value,savedAt:Date.now()})); } catch {}
+}
 
 export class CourseCatalogError extends Error {
   constructor(message, status) {
@@ -16,6 +34,7 @@ export async function loadCourseCatalog({
   fetchImpl = globalThis.fetch,
   signal,
   readCategories = globalThis.location?.protocol === 'kuaixue:' ? globalThis.kuaixueDesktop?.catalogCategories : undefined,
+  cacheStorage = defaultCacheStorage(),
 } = {}) {
   const origin = String(baseUrl).trim().replace(/\/+$/, "");
   if (!origin) {
@@ -24,25 +43,47 @@ export async function loadCourseCatalog({
   }
   if (typeof fetchImpl !== "function") throw new CourseCatalogError("Fetch is unavailable in this runtime.");
 
-  const courses = [];
-  const seen = new Set();
-  let categories = defaultCatalogCategories;
-  let cursor;
-  do {
-    const page = await fetchCatalogPage(origin, fetchImpl, signal, cursor);
-    if (page.categories) {
-      categories = page.categories;
+  const cacheKey = `kuaixue-catalog-v1:${origin}`;
+  try {
+    const courses = [];
+    const seen = new Set();
+    let categories = defaultCatalogCategories;
+    let cursor;
+    do {
+      const page = await fetchCatalogPage(origin, fetchImpl, signal, cursor);
+      if (page.categories) {
+        categories = page.categories;
+      }
+      courses.push(...page.courses);
+      cursor = page.next;
+      if (cursor != null && (typeof cursor !== "string" || seen.has(cursor))) {
+        throw new CourseCatalogError("Catalog service returned an invalid page cursor.");
+      }
+      seen.add(cursor);
+    } while (cursor);
+    const configured = await fetchCatalogCategories(origin, fetchImpl, signal, readCategories);
+    if (configured !== null) categories = configured;
+    writeCache(cacheStorage, cacheKey, {courses,categories});
+    return { source: "service", courses, categories };
+  } catch (error) {
+    if (error?.name === 'AbortError' || (error?.status && error.status < 500)) throw error;
+    signal?.throwIfAborted();
+    const cached = readCache(cacheStorage, cacheKey);
+    if (cached && Array.isArray(cached.courses) && cached.courses.every(item => item && typeof item.id === 'string' &&
+        typeof item.title === 'string' && Array.isArray(item.permittedDeliveryModes))) {
+      try {
+        return {
+          source: 'cache',
+          stale: true,
+          cachedAt: cached.savedAt,
+          courses: cached.courses,
+          categories: validateCatalogCategories(cached.categories),
+          warning: '网络不可用，当前显示上次成功同步的课程目录。',
+        };
+      } catch {}
     }
-    courses.push(...page.courses);
-    cursor = page.next;
-    if (cursor != null && (typeof cursor !== "string" || seen.has(cursor))) {
-      throw new CourseCatalogError("Catalog service returned an invalid page cursor.");
-    }
-    seen.add(cursor);
-  } while (cursor);
-  const configured = await fetchCatalogCategories(origin, fetchImpl, signal, readCategories);
-  if (configured !== null) categories = configured;
-  return { source: "service", courses, categories };
+    throw error;
+  }
 }
 
 async function fetchCatalogPage(origin, fetchImpl, signal, cursor) {
@@ -114,6 +155,7 @@ export async function loadCourseDetail(courseId, {
   baseUrl = catalogBaseUrl,
   fetchImpl = globalThis.fetch,
   signal,
+  cacheStorage = defaultCacheStorage(),
 } = {}) {
   const origin = String(baseUrl).trim().replace(/\/+$/, "");
   if (!origin) {
@@ -125,31 +167,41 @@ export async function loadCourseDetail(courseId, {
   }
   if (typeof fetchImpl !== "function") throw new CourseCatalogError("Fetch is unavailable in this runtime.");
 
-  let response;
+  const cacheKey = `kuaixue-course-detail-v1:${origin}:${courseId}:${versionId || ''}`;
   try {
-    response = await fetchImpl(`${origin}/api/v1/catalog/courses/${encodeURIComponent(courseId)}${versionId ? `?versionId=${encodeURIComponent(versionId)}` : ""}`, {
-      headers: { Accept: "application/json" },
-      credentials: "include", redirect:"error", signal,
-    });
-  } catch (error) {
-    if (error?.name === "AbortError") throw error;
-    throw new CourseCatalogError("Could not reach the course detail service.");
-  }
-  if (!response.ok) throw new CourseCatalogError(`Course detail service returned HTTP ${response.status}.`, response.status);
+    let response;
+    try {
+      response = await fetchImpl(`${origin}/api/v1/catalog/courses/${encodeURIComponent(courseId)}${versionId ? `?versionId=${encodeURIComponent(versionId)}` : ""}`, {
+        headers: { Accept: "application/json" },
+        credentials: "include", redirect:"error", signal,
+      });
+    } catch (error) {
+      if (error?.name === "AbortError") throw error;
+      throw new CourseCatalogError("Could not reach the course detail service.");
+    }
+    if (!response.ok) throw new CourseCatalogError(`Course detail service returned HTTP ${response.status}.`, response.status);
 
-  let payload;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new CourseCatalogError("Course detail service returned invalid JSON.");
-  }
-  try {
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new CourseCatalogError("Course detail service returned invalid JSON.");
+    }
     const detail = normalizeCourseDetail(payload?.data?.course);
     if (detail.id !== String(courseId)) throw new Error("Course detail ID does not match the request.");
     if (versionId && detail.versionId !== versionId) throw new Error("Course version does not match the request.");
+    writeCache(cacheStorage, cacheKey, {detail});
     return detail;
   } catch (error) {
-    throw new CourseCatalogError(error instanceof Error ? error.message : "Course detail does not match the proposed contract.");
+    if (error?.name === 'AbortError' || (error?.status && error.status < 500)) throw error;
+    signal?.throwIfAborted();
+    const cached = readCache(cacheStorage, cacheKey);
+    if (cached?.detail && typeof cached.detail.id === 'string' && typeof cached.detail.title === 'string') {
+      const detail = cached.detail;
+      if (detail.id === String(courseId) && (!versionId || detail.versionId === versionId) &&
+          Array.isArray(detail.permittedDeliveryModes)) return detail;
+    }
+    throw error instanceof CourseCatalogError ? error : new CourseCatalogError(error?.message || 'Course detail does not match the proposed contract.');
   }
 }
 

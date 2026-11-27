@@ -85,6 +85,9 @@ function buildCourseVersion(draft, base = {}) {
   const rawDuration = draft.durationMinutes ?? base.durationMinutes ?? null;
   const durationMinutes = rawDuration === '' || rawDuration == null ? null : Number(rawDuration);
   if (durationMinutes != null && (!Number.isSafeInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 100000)) throw new Error('请输入有效的预计时长');
+  const rawRecommendationWeight = draft.recommendationWeight ?? base.recommendationWeight ?? 0;
+  const recommendationWeight = rawRecommendationWeight === '' ? 0 : Number(rawRecommendationWeight);
+  if (!Number.isSafeInteger(recommendationWeight) || recommendationWeight < 0 || recommendationWeight > 100) throw new Error('推荐权重必须是 0-100 的整数');
   const models = modes.includes('CANVAS') ? modelPolicy(draft.modelPolicy ?? base.modelPolicy) : [];
   const ids = modes.includes('VIBECODING') ? (draft.vibeModelIds ?? base.vibeModelIds ?? []) : [];
   if (!Array.isArray(ids) || ids.length > 30) throw Error('请检查 VibeCoding 模型清单');
@@ -93,6 +96,7 @@ function buildCourseVersion(draft, base = {}) {
   const vibeModelLabels=Object.fromEntries(vibeModelIds.map(id=>[id,suppliedLabels[id]||displayModelLabel(id)]));
   const suppliedModelLabels=Array.isArray(draft.modelLabels)?draft.modelLabels.map(label=>text(label,'模型显示名称',120)):[];
   const course = { ...base, id, versionId: randomUUID(), title, subtitle, introHtml, thumbnailUrl, galleryImages, type, category, level, durationMinutes,
+    recommendationWeight,
     unlockPricePoints: draft.price, learningObjectives: steps.length ? [steps.at(-1).deliverable] : [], modelPolicy: models, vibeModelIds, vibeModelLabels,
     modelLabels: [...new Set([...suppliedModelLabels,...models.map(item => displayModelLabel(item.modelId)), ...Object.values(vibeModelLabels)])], assets: base.assets || [],
     steps, previewSteps: steps.map(s => s.title), permittedDeliveryModes: modes };

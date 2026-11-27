@@ -13,7 +13,12 @@ const api=http.createServer((req,res)=>{
     res.writeHead(404);return res.end();
   }
   const dest=http.request({socketPath:modelSocket,path:req.url,method:req.method,
-    headers:{authorization:req.headers.authorization||'','content-type':req.headers['content-type']||'application/json'},agent:false},remote=>{
+    headers:{
+      authorization:req.headers.authorization||'',
+      'content-type':req.headers['content-type']||'application/json',
+      ...(req.headers['content-length']?{'content-length':req.headers['content-length']}:{}),
+      ...(req.headers['x-query-id']?{'x-query-id':String(req.headers['x-query-id']).slice(0,128)}:{}),
+    },agent:false},remote=>{
     res.writeHead(remote.statusCode,{'content-type':remote.headers['content-type']||'application/json'});
     remote.on('error',()=>res.destroy());remote.pipe(res);res.on('close',()=>remote.destroy());
   });

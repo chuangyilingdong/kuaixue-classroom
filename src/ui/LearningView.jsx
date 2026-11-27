@@ -20,14 +20,15 @@ export default function LearningView({ state, catalog, browse, open, saved, togg
   const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
   const current = Math.min(page, pages);
 
-  return <section className="pane learning-view">
-    <header><BookOpen size={28} /><h1>我的学习</h1></header>
+  return <section className="pane learning-view" aria-label="我的学习">
+    <header><BookOpen size={28} /></header>
     <div className="learning-account">
       <div><UserAvatar user={account.user} className="account-avatar" /><strong>{account.user?.name || '当前快学账号'}</strong></div>
       {account.points == null ? <p role="status">积分暂时无法读取，可继续查看已解锁课程。</p> : <>
         <p>{account.demo ? '演示账号 · 示例余额' : '可用积分'}</p>
         <div><Coins size={18} /><b>{account.points.toLocaleString('zh-CN')}</b> 积分</div>
       </>}
+      {account.offline && <p role="status">网络不可用，当前显示上次同步的账户与课程权益。</p>}
       {error && <p role="alert">{error}</p>}
     </div>
     <div className="learning-toolbar">

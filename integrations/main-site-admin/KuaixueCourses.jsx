@@ -4,7 +4,7 @@ import './courses.css';
 import { defaultCatalogCategories, defaultCourseCategories } from '../../shared/catalog-categories.mjs';
 
 const names = { CANVAS: '学院画布', VIBECODING: '灵动 VibeCoding' };
-const empty = () => ({ title: '', subtitle: '', category: '', categories: [], price: 0, permittedDeliveryModes: ['CANVAS'], steps: [] });
+const empty = () => ({ title: '', subtitle: '', category: '', categories: [], price: 0, recommendationWeight: 0, permittedDeliveryModes: ['CANVAS'], steps: [] });
 const draftFor = (course) => ({
   ...course,
   baseVersion: course.versionId,
@@ -134,6 +134,18 @@ function CourseInfo({ draft, field, categories }) {
           value={draft.price}
           onChange={(e) => field('price', e.target.value === '' ? '' : Number(e.target.value))}
         />
+      </label>
+      <label>
+        推荐权重（0-100）
+        <input
+          type="number"
+          min="0"
+          max="100"
+          step="1"
+          value={draft.recommendationWeight ?? 0}
+          onChange={(e) => field('recommendationWeight', e.target.value === '' ? 0 : Number(e.target.value))}
+        />
+        <small>数值越高越靠前；未设置时按购买热度、信息完整度和双工作区能力综合排序。</small>
       </label>
       <fieldset>
         <legend>购课后开放的工作区</legend>

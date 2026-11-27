@@ -1,6 +1,6 @@
 {
   "name": "kuaixue-desktop",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "engines": {
@@ -21,26 +21,35 @@
     "package:course-service": "node scripts/package-course-service.mjs",
     "package:win:dir": "pnpm build && electron-builder --win --dir",
     "package:win": "pnpm build && electron-builder --win nsis",
-    "package:win:official": "vite build --mode official && electron-builder --win nsis --config.directories.output=release/classroom-official --config.electronDist=node_modules/electron/dist",
-    "test": "node --test",
+    "package:win:official": "pnpm verify:release-assets && vite build --mode official && electron-builder --win nsis --config.directories.output=release/classroom-official --config.electronDist=node_modules/electron/dist && node scripts/write-release-checksums.mjs",
+    "test": "node --test \"tests/*.test.js\"",
     "start": "electron .",
-    "course:images": "powershell -NoProfile -STA -ExecutionPolicy Bypass -File scripts/select-course-images.ps1"
+    "course:images": "powershell -NoProfile -STA -ExecutionPolicy Bypass -File scripts/select-course-images.ps1",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-functions=80 --test-coverage-branches=70 \"tests/*.test.js\"",
+    "test:e2e": "pnpm build && playwright test",
+    "audit:high": "pnpm audit --audit-level high",
+    "verify:release-assets": "node scripts/verify-release-assets.mjs",
+    "verify:update-feed": "node scripts/verify-update-feed.mjs",
+    "build:release-assets": "node scripts/build-release-assets.mjs",
+    "test:e2e:update": "playwright test tests/e2e/update-upgrade.spec.mjs",
+    "audit:electron": "node scripts/audit-electron-security.mjs"
   },
   "devDependencies": {
     "@electron/asar": "3.4.1",
     "@icon-park/react": "1.4.2",
+    "@playwright/test": "1.65.1",
     "@vitejs/plugin-react": "^4.3.4",
     "@xyflow/react": "12.11.5",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
-    "electron": "41.0.3",
+    "electron": "45.5.0",
     "electron-builder": "^26.18.0",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "vite": "^6.4.1",
     "wait-on": "^8.0.3",
-    "ws": "8.18.3"
+    "ws": "8.23.0"
   },
   "build": {
     "appId": "com.kuaixue.classroom",
@@ -49,6 +58,12 @@
     "directories": {
       "output": "release"
     },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://aicyld.com.cn/updates/kuaixue/stable"
+      }
+    ],
     "files": [
       "dist/**/*",
       "electron/**/*",
@@ -104,7 +119,9 @@
     ]
   },
   "dependencies": {
-    "yauzl": "3.2.0",
+    "dompurify": "3.5.0",
+    "electron-updater": "6.8.11",
+    "yauzl": "3.4.0",
     "yazl": "3.3.1"
   }
 }

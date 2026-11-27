@@ -100,6 +100,9 @@ export function normalizeCourseItem(item) {
     coverPosition: `${focusPercent(item.coverFocus?.x)}% ${focusPercent(item.coverFocus?.y)}%`,
     thumbnailUrl: normalizeMediaUrl(item.thumbnailUrl,"thumbnailUrl"),
     purchaseCount: Number.isSafeInteger(item.purchaseCount) && item.purchaseCount >= 0 ? item.purchaseCount : null,
+    recommendationWeight: Number.isFinite(Number(item.recommendationWeight))
+      ? Math.max(0, Math.min(100, Number(item.recommendationWeight)))
+      : 0,
     tone: TONES.has(item.visualTone) ? item.visualTone : "coral",
     icon: ICONS.has(item.icon) ? item.icon : type === "CANVAS" ? "film" : "code",
   };

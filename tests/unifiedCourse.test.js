@@ -42,6 +42,13 @@ test('staging: published dual version, confirmed wallet order, recovery, refund 
   assert.deepEqual(summary.permittedDeliveryModes,draft.permittedDeliveryModes);
   for (const mode of draft.permittedDeliveryModes) assert.equal((await (await fetch(`${base}/api/v1/catalog/courses?type=${mode}`)).json()).data.items[0].id,course.id);
   const alice = client('alice'), bob = client('bob');
+  assert.deepEqual(await alice.favorites(),[]);
+  await alice.setFavorite(course.id,true);
+  assert.deepEqual(await alice.favorites(),[course.id]);
+  assert.deepEqual(await bob.favorites(),[]);
+  await alice.setFavorite(course.id,false);
+  assert.deepEqual(await alice.favorites(),[]);
+  await alice.setFavorite(course.id,true);
   await assert.rejects(alice.start(...args,'CANVAS'),/权益/);
   await assert.rejects(alice.purchase(...args),/暂不可用/);
   const recovered = await Promise.all([alice.purchase(...args),alice.purchase(...args)]);

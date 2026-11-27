@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
+  Bookshelf,
   Clock3,
   Code2,
   Compass,
@@ -53,18 +54,12 @@ export default function CatalogWorkspace({
     setPage(1);
   }
   return (
-    <section className="library-view">
+    <section className="library-view" aria-label="课程库">
       <header className="library-head">
         <div className="library-identity">
           <span className="book-emblem">
-            <BookOpen size={26} />
+            <Bookshelf size={26} />
           </span>
-          <div>
-            <h1>课程库</h1>
-            <p>
-              快学课堂 <i /> {catalog.courses.length} 门课程
-            </p>
-          </div>
         </div>
         <div className="library-tabs" role="group" aria-label="课程类型">
           {[{id: null, label: "全部课程"}, ...categories].map(item => {

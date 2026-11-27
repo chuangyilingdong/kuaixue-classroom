@@ -6,9 +6,9 @@ html .kx-login {
   --kx-line: #d8dfd8;
   display: grid;
   align-items: center;
-  padding: 32px;
+  padding: 0;
   color-scheme: light;
-  background: radial-gradient(ellipse at 10% 0%, #faf9f4 0, transparent 55%), #eeede8;
+  background: #fffefa;
   font-size: 14px;
 }
 html .kx-login .kx-login-page {
@@ -17,14 +17,14 @@ html .kx-login .kx-login-page {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(1280px, 100%);
-  min-height: calc(100dvh - 64px);
+  width: 100%;
+  min-height: 100dvh;
+  box-sizing: border-box;
   margin: 0 auto;
   padding: 48px calc(54% + 4.5vw) 24px 4.5vw;
-  border: 1px solid #ffffffde;
-  border-radius: 22px;
+  border: 0;
+  border-radius: 0;
   background: #fffefa;
-  box-shadow: 0 4px 8px #304a4610, 0 28px 72px #304a461c;
   overflow: hidden;
 }
 html .kx-login .kx-login-media {
@@ -49,7 +49,7 @@ html .kx-login .kx-login-media video {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   object-position: center;
 }
 @keyframes kx-login-drift {
@@ -193,21 +193,19 @@ html .kx-login .kx-auth-header button { color: #334d3e; }
 html .kx-login .kx-back, html .kx-login .kx-auth-header button { display: inline-flex; align-items: center; gap: 6px; }
 html .kx-login :focus-visible { outline-color: #8e6845; }
 @media (max-height: 760px) and (min-width: 761px) {
-  html .kx-login { padding: 20px; }
-  html .kx-login .kx-login-page { min-height: calc(100dvh - 40px); padding-top: 24px; padding-bottom: 18px; }
+  html .kx-login .kx-login-page { min-height: 100dvh; padding-top: 24px; padding-bottom: 18px; }
   html .kx-login .kx-logo { width: 82px; }
   html .kx-login h1,
   html .kx-login .kx-login-page[data-method=wechat] h1 { margin: 18px 0; font-size: 21px; }
   html .kx-login .kx-login-page footer { margin-top: 20px; }
 }
 @media (max-width: 760px) {
-  html .kx-login { padding: 16px; }
-  html .kx-login .kx-login-page { min-height: calc(100dvh - 32px); padding: 36px 26px 24px; }
+  html .kx-login .kx-login-page { min-height: 100dvh; padding: 36px 26px 24px; }
   html .kx-login .kx-login-media { display: none; }
   html .kx-login .kx-column { width: min(340px, 100%); }
   html .kx-login .kx-login-page footer { width: min(340px, 100%); }
 }
 @media (max-width: 420px) {
-  html .kx-login .kx-login-page { padding-inline: 22px; border-radius: 17px; }
+  html .kx-login .kx-login-page { padding-inline: 22px; border-radius: 0; }
   html .kx-login .kx-logo { width: 88px; }
 }

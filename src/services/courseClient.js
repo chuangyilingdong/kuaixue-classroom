@@ -20,6 +20,12 @@ export function createCourseClient({ base, vibeOrigin, parentOrigin, fetchImpl =
     const problem = await response.json().catch(() => null);
     if (problem?.error?.code === 'PURCHASES_DISABLED') throw new Error('正式购课暂未开放。');
     const serverMessage = problem?.error?.message;
+    if (response.status === 404 && problem?.error?.code === 'NOT_FOUND' && serverMessage === 'API route not found.') {
+      throw Object.assign(new Error('我的作品服务暂不可用，服务端接口尚未启用，请稍后重试。'), {
+        status:response.status,
+        code:problem.error.code,
+      });
+    }
     const message = response.status === 403
       ? `当前账号没有此课程工作区的权益。${serverMessage ? ` ${serverMessage}` : ''}`
       : serverMessage || errors[response.status] || '请求未确认，请刷新账户或重新打开课程。';
@@ -67,6 +73,19 @@ export function createCourseClient({ base, vibeOrigin, parentOrigin, fetchImpl =
         frameUrl:mode === 'VIBECODING' && run.runtimeTicket ? workbenchUrl(vibeOrigin,parentOrigin,run.id,run.runtimeTicket) : null};
     },
     works: () => request('course-runs/works',{}),
+    async favorites() {
+      const response=await fetchImpl(`${base}/api/v1/course-favorites`,{
+        credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
+      });
+      if(!response.ok)await failure(response);
+      const data=(await response.json()).data;
+      if(!Array.isArray(data?.favorites))throw new Error('收藏列表格式异常。');
+      return data.favorites.map(item=>String(item.courseId)).filter(Boolean);
+    },
+    setFavorite(courseId,favorite) {
+      if(typeof courseId!=='string'||!courseId||typeof favorite!=='boolean')throw new Error('收藏参数无效。');
+      return request('course-favorites',{courseId,favorite});
+    },
     async workPreview(item) {
       const readSavedWork = globalThis.kuaixueDesktop?.vibe?.readSavedWork;
       if (item.mode === 'VIBECODING' && readSavedWork) {

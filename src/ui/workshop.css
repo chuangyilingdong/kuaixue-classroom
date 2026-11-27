@@ -59,3 +59,15 @@
 
 .vibe-local-tools {display:flex;align-items:center;gap:10px;margin-top:12px}.vibe-local-tools span{font-size:13px;color:var(--muted)}.vibe-local-tools button[aria-pressed="true"]{opacity:1;border-color:currentColor}
 .course-caption > button { display: inline-flex; align-items: center; gap: 6px; }
+.course-caption .course-mode-switch {
+  flex: none;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid #ffffff24;
+  border-radius: 5px;
+  background: #ffffff0d;
+  color: #f0f1f5;
+}
+.course-caption .course-mode-switch:hover:not(:disabled) {
+  background: #ffffff17;
+}

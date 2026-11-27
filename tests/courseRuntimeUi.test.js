@@ -68,7 +68,8 @@ test('Vibe 剩余次数放在输入框底栏，耗尽时禁用发送并实时刷
   const builder=readFileSync(new URL('../scripts/build-vibe-workbench.mjs',import.meta.url),'utf8');
   assert.doesNotMatch(run,/course-vibe-usage-caption/);
   assert.match(run,/type:'kuaixue-vibe-usage'/);
-  assert.match(run,/setInterval\(refreshUsage,1000\)/);
+  assert.match(run,/setInterval\(refreshWhenVisible,5000\)/);
+  assert.match(run,/visibilitychange/);
   assert.match(entry,/getSnapshot:async \(\) => courseUsage/);
   assert.match(entry,/event\.data\?\.type === 'kuaixue-vibe-usage'/);
   assert.match(builder,/classroomQuotaExhausted/);
@@ -200,4 +201,104 @@ test('课程详情隐藏内部版本标识和空课程步骤及占位信息',()=
   assert.ok(detail.includes("detail.steps.length > 0"));
   assert.ok(detail.includes(".filter(([, value]) => hasValue(value))"));
   assert.ok(detail.includes("unavailableValues"));
+});
+
+test('首页、课程详情和工作区采用精简信息层级与双工作区入口',()=>{
+  const home=readFileSync(new URL('../src/ui/Home.jsx',import.meta.url),'utf8');
+  const detail=readFileSync(new URL('../src/ui/CourseDetail.jsx',import.meta.url),'utf8');
+  const run=readFileSync(new URL('../src/ui/CourseRun.jsx',import.meta.url),'utf8');
+  const learning=readFileSync(new URL('../src/ui/LearningView.jsx',import.meta.url),'utf8');
+  const catalog=readFileSync(new URL('../src/ui/CatalogWorkspace.jsx',import.meta.url),'utf8');
+  const desktop=readFileSync(new URL('../src/ui/desktop.css',import.meta.url),'utf8');
+  const workshop=readFileSync(new URL('../src/ui/workshop.css',import.meta.url),'utf8');
+  const app=readFileSync(new URL('../src/ui/App.jsx',import.meta.url),'utf8');
+
+  assert.doesNotMatch(home,/推荐课程\s*<small/);
+  assert.doesNotMatch(home,/全部课程\s*<ArrowRight/);
+  assert.match(home,/recommendCourses\(catalog\.courses\)/);
+  assert.doesNotMatch(detail,/\['课程类型'/);
+  assert.doesNotMatch(learning,/<h1>我的学习<\/h1>/);
+  assert.doesNotMatch(catalog,/<h1>课程库<\/h1>/);
+  assert.match(run,/进入 VibeCoding/);
+  assert.match(run,/进入画布/);
+  assert.match(run,/onSwitch/);
+  assert.match(desktop,/@keyframes kx-nav-flip/);
+  assert.match(desktop,/rotateY\(360deg\)/);
+  assert.match(workshop,/course-mode-switch/);
+  assert.match(app,/window\.kuaixueDesktop\?\.version/);
+});
+
+
+test('退出窗口先写本机恢复草稿并确认保存，主进程支持安全关闭和超时兜底',()=>{
+  const app=readFileSync(new URL('../src/ui/App.jsx',import.meta.url),'utf8');
+  const run=readFileSync(new URL('../src/ui/CourseRun.jsx',import.meta.url),'utf8');
+  const main=readFileSync(new URL('../electron/main.cjs',import.meta.url),'utf8');
+  const preload=readFileSync(new URL('../electron/preload.cjs',import.meta.url),'utf8');
+  assert.match(app,/onCloseRequest/);
+  assert.match(app,/saveDraftBeforeClose/);
+  assert.match(app,/closeResult/);
+  assert.match(run,/persistDraft/);
+  assert.match(run,/setInterval\([^\n]+8000/);
+  assert.match(main,/requestSafeClose/);
+  assert.match(main,/12_000/);
+  assert.match(main,/render-process-gone/);
+  assert.match(preload,/app:close-request/);
+});
+
+test('主界面启用严格 CSP，课程富文本在渲染端再次清洗',()=>{
+  const vite=readFileSync(new URL('../vite.config.js',import.meta.url),'utf8');
+  const detail=readFileSync(new URL('../src/ui/CourseDetail.jsx',import.meta.url),'utf8');
+  assert.match(vite,/Content-Security-Policy/);
+  assert.match(vite,/object-src 'none'/);
+  assert.match(vite,/frame-ancestors 'none'/);
+  assert.match(detail,/DOMPurify/);
+  assert.match(detail,/sanitizeCourseHtml/);
+  assert.match(detail,/FORBID_TAGS/);
+});
+
+test('浏览器标签只保留有限常驻实例并补齐键盘交互',()=>{
+  const pane=readFileSync(new URL('../src/ui/CourseBrowserPane.jsx',import.meta.url),'utf8');
+  const main=readFileSync(new URL('../electron/course-browser.cjs',import.meta.url),'utf8');
+  assert.match(pane,/MAX_RESIDENT_TABS = 4/);
+  assert.match(pane,/limitResidents/);
+  assert.match(pane,/tab.resident \? <BrowserGuest/);
+  assert.match(pane,/ArrowRight/);
+  assert.match(pane,/resizeByKeyboard/);
+  assert.match(pane,/aria-valuenow/);
+  assert.match(main,/setBackgroundThrottling/);
+  assert.match(main,/canSuspend/);
+});
+
+test('首页推荐图懒加载，离线目录和账户使用最近一次成功缓存',()=>{
+  const home=readFileSync(new URL('../src/ui/Home.jsx',import.meta.url),'utf8');
+  const parts=readFileSync(new URL('../src/ui/CourseParts.jsx',import.meta.url),'utf8');
+  const catalog=readFileSync(new URL('../src/services/courseCatalog.js',import.meta.url),'utf8');
+  const account=readFileSync(new URL('../src/services/learningAccount.js',import.meta.url),'utf8');
+  assert.match(home,/<Media src=\{item\.thumbnailUrl\} position=\{item\.coverPosition\} lazy \/>/);
+  assert.match(parts,/loading=\{priority \? "eager" : lazy \? "lazy" : "eager"\}/);
+  assert.match(parts,/fetchPriority/);
+  assert.match(catalog,/kuaixue-catalog-v1/);
+  assert.match(catalog,/source: 'cache'/);
+  assert.match(account,/kuaixue-account-v1/);
+  assert.match(account,/offline: true/);
+});
+
+test('自动更新不会静默下载，收藏和恢复入口接入生产界面',()=>{
+  const app=readFileSync(new URL('../src/ui/App.jsx',import.meta.url),'utf8');
+  const home=readFileSync(new URL('../src/ui/Home.jsx',import.meta.url),'utf8');
+  assert.match(app,/setInterval\(refresh, 180_000\)/);
+  assert.match(app,/courseClient\.favorites/);
+  assert.match(app,/setFavorite/);
+  assert.match(app,/restoreDraft/);
+  assert.match(home,/恢复草稿/);
+  assert.match(home,/继续上次学习/);
+});
+
+test('新版本空画布会自动接续同课程旧版本的本机恢复草稿',()=>{
+  const run=readFileSync(new URL('../src/ui/CourseRun.jsx',import.meta.url),'utf8');
+  const app=readFileSync(new URL('../src/ui/App.jsx',import.meta.url),'utf8');
+  assert.match(run,/draft\.runId!==run\.id/);
+  assert.match(run,/onRecoveryDraftConsumed/);
+  assert.match(run,/已恢复本课程旧版本的本机草稿/);
+  assert.match(app,/onRecoveryDraftConsumed=/);
 });

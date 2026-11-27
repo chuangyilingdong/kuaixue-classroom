@@ -4,6 +4,7 @@ import {normalizeCourseBrowserUrl} from './courseBrowserUrl.js';
 
 const HUMAN_PARTITION = 'persist:zcode-embedded-browser';
 const HOME_URL = 'about:blank';
+const MAX_RESIDENT_TABS = 4;
 let browserTabSequence = 0;
 
 function newBrowserTab(url = HOME_URL) {
@@ -17,7 +18,22 @@ function newBrowserTab(url = HOME_URL) {
     canGoBack:false,
     canGoForward:false,
     error:'',
+    resident:true,
+    lastActiveAt:Date.now(),
   };
+}
+
+function limitResidents(tabs,activeId) {
+  const now=Date.now();
+  const active=tabs.find(tab=>tab.id===activeId);
+  if(!active)return tabs;
+  const inactive=tabs.filter(tab=>tab.resident&&tab.id!==activeId)
+    .sort((a,b)=>(a.lastActiveAt||0)-(b.lastActiveAt||0));
+  const overload=Math.max(0,inactive.length-(MAX_RESIDENT_TABS-1));
+  if(!overload)return tabs.map(tab=>tab.id===activeId?{...tab,resident:true,lastActiveAt:now}:tab);
+  const suspend=new Set(inactive.slice(0,overload).map(tab=>tab.id));
+  return tabs.map(tab=>tab.id===activeId?{...tab,resident:true,lastActiveAt:now}
+    :suspend.has(tab.id)?{...tab,resident:false,initialUrl:tab.url||tab.initialUrl,ready:false}:tab);
 }
 
 function BrowserGuest({tab,active,onView,onUpdate}) {
@@ -113,15 +129,23 @@ export default function CourseBrowserPane({open,request,onClose,onNotice,lease,s
   const [activeId,setActiveId] = useState('');
   const [address,setAddress] = useState('');
   const [emptyError,setEmptyError] = useState('');
+  const [splitPercent,setSplitPercent] = useState(50);
   const views = useRef(new Map());
+  const tabRefs = useRef(new Map());
+  const resizerRef = useRef(null);
   const activeIdRef = useRef('');
   const handledRequest = useRef(0);
   activeIdRef.current = activeId;
   const activeTab = tabs.find(tab => tab.id === activeId) || null;
 
+  const activateTab = useCallback(id => {
+    if(!id)return;
+    setTabs(current=>limitResidents(current.map(tab=>tab.id===id?{...tab,resident:true,lastActiveAt:Date.now()}:tab),id));
+    setActiveId(id);
+  },[]);
   const createTab = useCallback((url = HOME_URL) => {
     const tab = newBrowserTab(normalizeCourseBrowserUrl(url) || HOME_URL);
-    setTabs(current => [...current,tab]);
+    setTabs(current => limitResidents([...current,tab],tab.id));
     setActiveId(tab.id);
     setAddress(tab.url === HOME_URL ? '' : tab.url);
     return tab.id;
@@ -170,12 +194,13 @@ export default function CourseBrowserPane({open,request,onClose,onNotice,lease,s
       const next = current.filter(tab => tab.id !== id);
       if (activeIdRef.current === id) {
         const target = next[Math.max(0,index - 1)];
-        setActiveId(target?.id || '');
+        if(target)activateTab(target.id);
+        else setActiveId('');
         setAddress(target && target.url !== HOME_URL ? target.url : '');
       }
       return next;
     });
-  },[]);
+  },[activateTab]);
 
   useEffect(()=>{
     if(!lease)return;
@@ -185,14 +210,14 @@ export default function CourseBrowserPane({open,request,onClose,onNotice,lease,s
       if(event.action==='close'){closeTab(key);return;}
       if(event.action==='new'){
         const tab={...newBrowserTab(),id:key,partition:key};
-        setTabs(current=>[...current,tab]);
+        setTabs(current=>limitResidents([...current,tab],key));
         setActiveId(key);
         setAddress('');
       }
-      if(event.action==='activate')setActiveId(key);
+      if(event.action==='activate')activateTab(key);
       if(event.action==='new'||event.action==='activate')setOpen(true);
     });
-  },[lease,closeTab,setOpen]);
+  },[lease,closeTab,setOpen,activateTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -235,16 +260,19 @@ export default function CourseBrowserPane({open,request,onClose,onNotice,lease,s
     try { action(view.element); } catch {}
   }
 
+  function applySplit(percent) {
+    const shell=resizerRef.current?.closest('.course-workbench-shell');
+    const next=Math.min(72,Math.max(28,Math.round(percent)));
+    shell?.style.setProperty('--course-browser-width',next+'%');
+    setSplitPercent(next);
+  }
   function startResize(event) {
     if (event.button !== 0) return;
     const shell = event.currentTarget.closest('.course-workbench-shell');
     if (!shell) return;
     event.preventDefault();
     const rect = shell.getBoundingClientRect();
-    const move = next => {
-      const percent = Math.min(72,Math.max(28,(rect.right - next.clientX) / rect.width * 100));
-      shell.style.setProperty('--course-browser-width',`${percent}%`);
-    };
+    const move = next => applySplit((rect.right - next.clientX) / rect.width * 100);
     const stop = () => {
       window.removeEventListener('pointermove',move);
       window.removeEventListener('pointerup',stop);
@@ -256,14 +284,38 @@ export default function CourseBrowserPane({open,request,onClose,onNotice,lease,s
     window.addEventListener('pointermove',move);
     window.addEventListener('pointerup',stop,{once:true});
   }
+  function resizeByKeyboard(event) {
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    if(event.key==='Home')applySplit(28);
+    else if(event.key==='End')applySplit(72);
+    else applySplit(splitPercent+(event.key==='ArrowLeft'?2:-2));
+  }
+  function tabKeyDown(event,index) {
+    if(!tabs.length)return;
+    let next=null;
+    if(event.key==='ArrowRight')next=(index+1)%tabs.length;
+    else if(event.key==='ArrowLeft')next=(index-1+tabs.length)%tabs.length;
+    else if(event.key==='Home')next=0;
+    else if(event.key==='End')next=tabs.length-1;
+    if(next===null)return;
+    event.preventDefault();
+    const id=tabs[next].id;
+    activateTab(id);
+    requestAnimationFrame(()=>tabRefs.current.get(id)?.focus());
+  }
 
   return <aside className={`course-browser-pane${open ? '' : ' is-closed'}`} aria-label="网页浏览器" aria-hidden={!open}>
-    <div className="course-browser-resizer" role="separator" aria-orientation="vertical" onPointerDown={startResize}/>
+    <div ref={resizerRef} className="course-browser-resizer" role="separator" tabIndex={0}
+      aria-label="调整网页浏览器宽度" aria-orientation="vertical" aria-valuemin={28} aria-valuemax={72} aria-valuenow={splitPercent}
+      onPointerDown={startResize} onKeyDown={resizeByKeyboard}/>
     <header className="course-browser-tabs">
       <div className="course-browser-tab-list" role="tablist" aria-label="浏览器标签页">
-        {tabs.map(tab => <div key={tab.id} className={`course-browser-tab${tab.id === activeId ? ' is-active' : ''}`}>
-          <button type="button" role="tab" aria-selected={tab.id === activeId} title={tab.title}
-            onClick={() => setActiveId(tab.id)}>
+        {tabs.map((tab,index) => <div key={tab.id} className={`course-browser-tab${tab.id === activeId ? ' is-active' : ''}`}>
+          <button ref={node=>{if(node)tabRefs.current.set(tab.id,node);else tabRefs.current.delete(tab.id);}}
+            id={`course-browser-tab-${tab.id}`} type="button" role="tab" aria-selected={tab.id === activeId}
+            aria-controls={`course-browser-panel-${tab.id}`} tabIndex={tab.id === activeId ? 0 : -1} title={tab.title}
+            onKeyDown={event=>tabKeyDown(event,index)} onClick={() => activateTab(tab.id)}>
             <Globe2 size={12}/><span>{tab.loading ? '正在加载…' : tab.title || '新标签页'}</span>
           </button>
           <button type="button" className="course-browser-tab-close" aria-label="关闭标签页" onClick={() => closeTab(tab.id)}>
@@ -302,8 +354,9 @@ export default function CourseBrowserPane({open,request,onClose,onNotice,lease,s
         <button type="button" onClick={() => createTab()}>打开新标签页</button>
         {emptyError ? <small role="alert">{emptyError}</small> : null}
       </div> : null}
-      {tabs.map(tab => <div key={tab.id} className={`course-browser-tab-panel${tab.id === activeId ? '' : ' is-hidden'}`}>
-        <BrowserGuest tab={tab} active={tab.id === activeId} onView={registerView} onUpdate={updateTab}/>
+      {tabs.map(tab => <div key={tab.id} id={`course-browser-panel-${tab.id}`} role="tabpanel" aria-labelledby={`course-browser-tab-${tab.id}`}
+        className={`course-browser-tab-panel${tab.id === activeId ? '' : ' is-hidden'}`}>
+        {tab.resident ? <BrowserGuest tab={tab} active={tab.id === activeId} onView={registerView} onUpdate={updateTab}/> : null}
         {tab.error ? <div className="course-browser-error" role="alert">
           <span>{tab.error}</span><button type="button" onClick={() => navigate(tab.url,tab.id)}>重试</button>
         </div> : null}
