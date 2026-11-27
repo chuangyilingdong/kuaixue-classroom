@@ -179,12 +179,16 @@ test('全部已发布渠道模型都生成正式执行键兼容的请求体',()=
 
 test('文本模型走 OpenAI 兼容聊天通道而不是 RunningHub 任务接口',async()=>{
   const calls=[];
+  let settleBody=null;
   const adapter=createCanvasGenerationAdapter({
     origin:'https://course.example.test',billingSecret:'billing-secret',runningHubApiKey:'rh-key',
     fetchImpl:async(url,options)=>{
       const href=String(url);calls.push(href);
       if(href.endsWith('/internal/canvas-billing/reserve'))return Response.json({holdId:'hold-text',points:2,status:'reserved'});
-      if(href.endsWith('/internal/canvas-billing/settle'))return Response.json({status:'succeeded'});
+      if(href.endsWith('/internal/canvas-billing/settle')){
+        settleBody=JSON.parse(options.body||'{}');
+        return Response.json({status:'succeeded'});
+      }
       if(href==='https://llm.runninghub.cn/v1/chat/completions')return Response.json({
         choices:[{message:{content:'生成的文字'}}],usage:{prompt_tokens:5,completion_tokens:4},
       });
@@ -200,6 +204,7 @@ test('文本模型走 OpenAI 兼容聊天通道而不是 RunningHub 任务接口
   assert.equal(result.asset.text,'生成的文字');
   assert.ok(calls.includes('https://llm.runninghub.cn/v1/chat/completions'));
   assert.ok(!calls.some(href=>href.includes('/openapi/v2/')));
+  assert.deepEqual(settleBody.actualFacts,{inputTokens:5,outputTokens:4,cachedInputTokens:0});
 });
 
 test('MiniMax-H3 上传课程素材到 RunningHub，且执行体不发送 generateAudio',async()=>{

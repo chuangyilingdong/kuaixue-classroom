@@ -546,7 +546,13 @@ export function createCanvasGenerationAdapter({
       let body={...generationBody(job,assetOptions,route),clientId:job.jobId};
       if(route.text) {
         const chat=await chatCompletion(route,job);
-        if(holdId)await billing('settle',{holdId,outcome:'succeeded',reason:'文本生成完成'});
+        const usage=chat.usage||{};
+        const actualFacts={
+          inputTokens:Math.max(0,Number(usage.prompt_tokens??usage.input_tokens??0)||0),
+          outputTokens:Math.max(0,Number(usage.completion_tokens??usage.output_tokens??0)||0),
+          cachedInputTokens:Math.max(0,Number(usage.prompt_tokens_details?.cached_tokens??usage.input_tokens_details?.cached_tokens??0)||0),
+        };
+        if(holdId)await billing('settle',{holdId,outcome:'succeeded',actualFacts,reason:'文本生成完成'});
         return {jobId:job.jobId,status:'settled',transactionId:holdId||`free-${job.jobId}`,
           asset:{text:chat.text,metadata:{taskId:'',text:chat.text}}};
       }
