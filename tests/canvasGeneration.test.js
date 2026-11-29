@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canvasBillingAliases,canvasExecutionAliases,canvasGenerationRequest,canvasModelRoute,createCanvasGenerationAdapter} from '../apps/api/canvas-generation.mjs';
+import {canvasBillingAliases,canvasExecutionAliases,canvasGenerationRequest,canvasModelRoute,createCanvasGenerationAdapter,runningHubActualCostCny} from '../apps/api/canvas-generation.mjs';
 import {generationBinding} from '../apps/api/generation-binding.mjs';
 
+test('RunningHub AI 站美元成本折算为人民币，标准站保持人民币',()=>{
+  assert.equal(runningHubActualCostCny(0.0091,true,7.2),0.06552);
+  assert.equal(runningHubActualCostCny(0.0091,false,7.2),0.0091);
+  assert.equal(runningHubActualCostCny(0.0091,true,'invalid'),0.06552);
+});
 test('画布生成经主站报价预扣、RunningHub 执行后结算作品',async()=>{
   const calls=[];
   let queried=false;
@@ -42,6 +47,7 @@ test('画布生成经主站报价预扣、RunningHub 执行后结算作品',asyn
   assert.equal(calls.find(call=>call.href.includes('/reserve')).body.facts.operation,
     'kuaixue.canvas.text-to-image');
   assert.equal(calls.find(call=>call.href.endsWith('/text-to-image')).headers.Authorization,'Bearer rh-key');
+  assert.equal(calls.find(call=>call.href.endsWith('/internal/canvas-billing/settle')).body.actualCostCny,1.44);
 });
 
 test('RunningHub 失败时释放画布预扣',async()=>{
@@ -173,12 +179,16 @@ test('全部已发布渠道模型都生成正式执行键兼容的请求体',()=
 
 test('文本模型走 OpenAI 兼容聊天通道而不是 RunningHub 任务接口',async()=>{
   const calls=[];
+  let settleBody=null;
   const adapter=createCanvasGenerationAdapter({
     origin:'https://course.example.test',billingSecret:'billing-secret',runningHubApiKey:'rh-key',
     fetchImpl:async(url,options)=>{
       const href=String(url);calls.push(href);
       if(href.endsWith('/internal/canvas-billing/reserve'))return Response.json({holdId:'hold-text',points:2,status:'reserved'});
-      if(href.endsWith('/internal/canvas-billing/settle'))return Response.json({status:'succeeded'});
+      if(href.endsWith('/internal/canvas-billing/settle')){
+        settleBody=JSON.parse(options.body||'{}');
+        return Response.json({status:'succeeded'});
+      }
       if(href==='https://llm.runninghub.cn/v1/chat/completions')return Response.json({
         choices:[{message:{content:'生成的文字'}}],usage:{prompt_tokens:5,completion_tokens:4},
       });
@@ -194,6 +204,7 @@ test('文本模型走 OpenAI 兼容聊天通道而不是 RunningHub 任务接口
   assert.equal(result.asset.text,'生成的文字');
   assert.ok(calls.includes('https://llm.runninghub.cn/v1/chat/completions'));
   assert.ok(!calls.some(href=>href.includes('/openapi/v2/')));
+  assert.deepEqual(settleBody.actualFacts,{inputTokens:5,outputTokens:4,cachedInputTokens:0});
 });
 
 test('MiniMax-H3 上传课程素材到 RunningHub，且执行体不发送 generateAudio',async()=>{
