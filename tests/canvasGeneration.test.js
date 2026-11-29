@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {canvasBillingAliases,canvasExecutionAliases,canvasGenerationRequest,canvasModelRoute,createCanvasGenerationAdapter} from '../apps/api/canvas-generation.mjs';
+import {generationBinding} from '../apps/api/generation-binding.mjs';
 
 test('画布生成经主站报价预扣、RunningHub 执行后结算作品',async()=>{
   const calls=[];
@@ -327,4 +328,33 @@ test('课程素材无法镜像时中止 H3、释放预扣且不提交生成任�
   }),/读取课程素材失败/);
   assert.ok(calls.some(href=>href.endsWith('/internal/canvas-billing/release')));
   assert.ok(!calls.some(href=>href.includes('/openapi/v2/minimax/hailuo-h3/multimodal-to-video')));
+});
+
+
+test('文本生成会把上游连线文本框内容纳入提示词并计入计费字符数',()=>{
+  const {body}=canvasGenerationRequest({
+    jobId:'text-reference',userId:'learner',runId:'run-1',modality:'TEXT',
+    modelId:'aicyld-runninghub-llm-cn::deepseek/deepseek-v4.1-flash',modelLabel:'DeepSeek',
+    input:{prompt:'根据参考改写成短视频口播',referenceTexts:[
+      {title:'剧本生成',text:'古装场景出现现代罐头，形成喜剧反差。'},
+      {title:'镜头描述',text:'16:9 横屏，中景双人镜头。'},
+    ]},
+  });
+  assert.match(body.prompt,/根据参考改写成短视频口播/);
+  assert.match(body.prompt,/剧本生成/);
+  assert.match(body.prompt,/古装场景出现现代罐头/);
+  assert.match(body.prompt,/镜头描述/);
+  assert.match(body.prompt,/16:9 横屏/);
+});
+
+test('课程生成框体绑定会保留上游文本参考字段',()=>{
+  const input={prompt:'把参考文本改成一个镜头提示词',referenceTexts:[{title:'剧本',text:'上游生成结果'}]};
+  const binding=generationBinding({
+    materialGroups:[{materials:[{id:'text-box',materialType:'GENERATION_BOX',snapshot:{box:{
+      modality:'TEXT',modelBinding:'BOX',model:'aicyld-runninghub-llm-cn::deepseek/deepseek-v4.1-flash',inputMode:'TEXT',
+    }}}]}],
+    canvasSnapshot:{nodes:[{id:'box-text-box'}]},
+  },'box-text-box','TEXT',input);
+  assert.equal(binding.modelId,'aicyld-runninghub-llm-cn::deepseek/deepseek-v4.1-flash');
+  assert.deepEqual(binding.input.referenceTexts,[{title:'剧本',text:'上游生成结果'}]);
 });

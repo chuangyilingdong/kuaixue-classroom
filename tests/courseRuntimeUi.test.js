@@ -302,3 +302,19 @@ test('新版本空画布会自动接续同课程旧版本的本机恢复草稿',
   assert.match(run,/已恢复本课程旧版本的本机草稿/);
   assert.match(app,/onRecoveryDraftConsumed=/);
 });
+
+
+test('文本复制使用 Electron 剪贴板兜底，文本连线会进入生成请求',()=>{
+  const canvas=readFileSync(new URL('../vendor/academy-canvas/index.jsx',import.meta.url),'utf8');
+  const main=readFileSync(new URL('../electron/main.cjs',import.meta.url),'utf8');
+  const preload=readFileSync(new URL('../electron/preload.cjs',import.meta.url),'utf8');
+  const binding=readFileSync(new URL('../apps/api/generation-binding.mjs',import.meta.url),'utf8');
+  assert.match(canvas,/window\.kuaixueDesktop\?\.clipboard\?\.writeText/);
+  assert.match(canvas,/copyWithExecCommand/);
+  assert.match(canvas,/复制失败/);
+  assert.match(main,/clipboard:write-text/);
+  assert.match(preload,/writeText: text => ipcRenderer\.invoke\('clipboard:write-text'/);
+  assert.match(canvas,/getIncomingTextRefs/);
+  assert.match(canvas,/referenceTexts/);
+  assert.match(binding,/'referenceTexts'/);
+});

@@ -1,5 +1,5 @@
 require('./process-pipe-guard.cjs').guardProcessPipes(process);
-const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, crashReporter } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, crashReporter, clipboard } = require("electron");
 const path = require("node:path");
 const {createHash}=require('node:crypto');
 const { pathToFileURL } = require("node:url");
@@ -174,6 +174,10 @@ ipcMain.handle('app:close-result', settleClose);
 ipcMain.handle('app:version',event=>{
   trustedWindow(event,classroomWindows);
   return app.getVersion();
+});
+ipcMain.handle('clipboard:write-text',(event,text)=>{
+  trustedWindow(event,classroomWindows);
+  return require('./clipboard.cjs').writeClipboardText(clipboard,text);
 });
 ipcMain.handle('recovery:list', event => {
   trustedWindow(event,classroomWindows);

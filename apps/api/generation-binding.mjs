@@ -51,7 +51,7 @@ export function generationBinding(course, nodeId, modality, input) {
   if (modality === 'AUDIO') params.mode = box.mode || 'LYRICS';
   if (box.inputMode) params.inputMode = box.inputMode;
   const payload = { boxId: material.id, params };
-  for (const key of ['prompt', 'title', 'referenceAssets', 'sourceAssetUrl', 'lastFrameAssetUrl']) {
+  for (const key of ['prompt', 'title', 'referenceAssets', 'referenceTexts', 'sourceAssetUrl', 'lastFrameAssetUrl']) {
     if (Object.hasOwn(input, key)) payload[key] = input[key];
   }
   return { modelId: box.model, modelLabel: box.modelLabel || '', input: payload };

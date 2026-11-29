@@ -675,23 +675,51 @@ function FrameRefRows({ nodeId, incomingRefs = [], referenceUrl, omni, reference
 //    的 headingExtra），不是结果块的右上角（那样会压着结果块的边框与滚动条）。
 // 优先用剪贴板 API（生产是 HTTPS、本地 localhost 都算安全上下文）；被拒或老浏览器退回
 // textarea + execCommand —— 别让按钮点了没反应。复制成功后按钮上自己变「已复制」。
+function copyWithExecCommand(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '-9999px';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  try {
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, area.value.length);
+    if (!document.execCommand('copy')) throw Error('浏览器拒绝复制');
+  } finally {
+    area.remove();
+  }
+}
 function CopyTextButton({ text, onCopied }) {
-  const [done, setDone] = useState(false);
+  const [status, setStatus] = useState('idle');
   async function copy() {
+    setStatus('idle');
     try {
-      if (navigator.clipboard?.writeText) {
+      if (window.kuaixueDesktop?.clipboard?.writeText) {
+        await window.kuaixueDesktop.clipboard.writeText(text);
+      } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
       } else {
-        const area = document.createElement('textarea');
-        area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
-        document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+        copyWithExecCommand(text);
       }
-      setDone(true); onCopied?.();
-      setTimeout(() => setDone(false), 1600);
-    } catch { setDone(false); }
+      setStatus('copied'); onCopied?.();
+    } catch {
+      try {
+        copyWithExecCommand(text);
+        setStatus('copied'); onCopied?.();
+      } catch {
+        setStatus('failed');
+      }
+    }
+    setTimeout(() => setStatus('idle'), 1600);
   }
   // `nodrag`：按钮现在挂在**标题行**里（原来是挂在结果块的 nodrag 包裹层里），不带它按下去会被当成拖框体。
-  return <button type="button" className="learning-node__copy nodrag" onClick={copy} aria-label={done ? '已复制' : '复制文字'}>{done ? '已复制' : '复制'}</button>;
+  return <button type="button" className="learning-node__copy nodrag" onClick={copy}
+    aria-label={status === 'copied' ? '已复制' : status === 'failed' ? '复制失败' : '复制文字'}>
+    {status === 'copied' ? '已复制' : status === 'failed' ? '复制失败' : '复制'}
+  </button>;
 }
 
 // 文字框体：卡片只负责展示（标题 + 生成结果），提示词与生成按钮都在画布底部面板里。
@@ -920,6 +948,7 @@ function AnimationNode({ id, data, selected }) {
 
 // 连到视频节点上的素材按节点类型归类（全能参考用）
 const NODE_ASSET_KIND = Object.freeze({ image: 'IMAGE', video: 'VIDEO', animation: 'VIDEO', audio: 'AUDIO' });
+const TEXT_NODE_TYPES = new Set(['text', 'prompt']);
 
 // 连线：干净贝塞尔曲线 + 一段沿路径游走的主色高光（复刻参考的发光连线，方向由光带表达）。
 function GlowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, selected, source, target }) {
@@ -969,7 +998,7 @@ function GenerationPrice({nodeId,modality,input,quoteGeneration}) {
 // 画布底部面板（复刻参考的独立底部面板）：编辑当前选中的框体——
 // 提示词 / 画面来源行 / 画幅·清晰度·时长分段胶囊 / 页脚（状态胶囊 + 配置 + ＋ + 生成 ↑）。
 function NodeEditPanel({ node, onRequestMaterials, boxModalities = [] }) {
-  const { updateNode, generateNode, canGenerate, readOnly, enabledCapabilities, getIncomingImageAssetUrls, getIncomingImageRefs, getIncomingAssetRefs, quoteGeneration } = useCanvasActions();
+  const { updateNode, generateNode, canGenerate, readOnly, enabledCapabilities, getIncomingImageAssetUrls, getIncomingImageRefs, getIncomingAssetRefs, getIncomingTextRefs, quoteGeneration } = useCanvasActions();
   // 输入框里的 @ 引用：@ 打开候选（连线连过来的素材 + 框体预置素材），选中就把「图片 1」这样的名字插进提示词。
   // hook 必须放在下面所有提前 return 之前（提前 return 之后再加 hook 会白屏，p34 守卫盯着这条）。
   const citationInsertRef = useRef(null);   // 由 PromptEditor 填进来：在光标处插引用芯片
@@ -1076,7 +1105,10 @@ function NodeEditPanel({ node, onRequestMaterials, boxModalities = [] }) {
       };
     }
     if (slotType === 'text' || slotType === 'prompt') {
-      return { modality: 'TEXT', label: data.generatedText ? '重新生成' : '生成文字', payload: { title: data.title || 'AI 文字', prompt: promptValue }, blocked: missingPrompt ? '先写下你想让 AI 写什么' : '' };
+      const referenceTexts=getIncomingTextRefs(id).map(item=>({title:item.title,text:item.text}));
+      return { modality: 'TEXT', label: data.generatedText ? '重新生成' : '生成文字',
+        payload: { title: data.title || 'AI 文字', prompt: promptValue, referenceTexts },
+        blocked: missingPrompt ? '先写下你想让 AI 写什么' : '' };
     }
     return null;
   })();
@@ -1100,6 +1132,7 @@ function NodeEditPanel({ node, onRequestMaterials, boxModalities = [] }) {
   // 状态胶囊回到「未生成」。能生成的节点照旧：真失败仍然要看得见。
   const statusState = !canGenerateHere && state === 'failed' ? 'empty' : state;
   // @ 引用的候选：连线连过来的素材（按类型编号）+ 框体自带的预置素材
+  const textReferences=getIncomingTextRefs(id);
   const referenceNames = [
     ...referenceAssetLabels(getIncomingAssetRefs(id)).map((asset) => ({
       ...asset,
@@ -1125,7 +1158,7 @@ function NodeEditPanel({ node, onRequestMaterials, boxModalities = [] }) {
   // 这一条占 80px 上下，面板一高就更容易压住框体（用户反馈「输入框应该一直在框体下方」）。
   return <div className="learning-canvas__panel-inner">
     {/* 明写正在编辑哪个框体：面板会贴到「被选中」的框体下方，而学生可能在看着另一个框体（用户误读成面板跑偏过） */}
-    <div className="learning-canvas__panel-target"><span className="learning-node__seg-label">正在编辑</span><strong>{data.title || node.type}</strong>{referenceNames.length ? <span className="cv-muted">输入 @ 可引用：{referenceNames.map((item) => item.label).join('、')}</span> : null}</div>
+    <div className="learning-canvas__panel-target"><span className="learning-node__seg-label">正在编辑</span><strong>{data.title || node.type}</strong>{textReferences.length ? <span className="cv-muted">已参考 {textReferences.length} 个上游文本框：{textReferences.map((item)=>item.title).join('、')}</span> : null}{referenceNames.length ? <span className="cv-muted">输入 @ 可引用：{referenceNames.map((item) => item.label).join('、')}</span> : null}</div>
     <div className="learning-node__textarea-wrap">
       <PromptEditor
         value={promptValue}
@@ -1556,6 +1589,16 @@ function CanvasSurface({ initialSnapshot, readOnly, onChange, onGenerateNode, re
       .filter(Boolean);
   }, [edges, nodes]);
   const getIncomingImageRefs = useCallback((nodeId) => getIncomingAssetRefs(nodeId).filter((asset) => asset.type === 'IMAGE'), [getIncomingAssetRefs]);
+  const getIncomingTextRefs = useCallback((nodeId) => {
+    const sourceIds = (edges || []).filter((edge) => edge.target === nodeId).map((edge) => edge.source);
+    return sourceIds.map((sourceId)=>(nodes || []).find((node)=>node.id===sourceId))
+      .map((source)=>{
+        const type=String(source?.data?.slotType || source?.type || '').toLowerCase();
+        if(!TEXT_NODE_TYPES.has(type))return null;
+        const text=String(source?.data?.generatedText || source?.data?.text || source?.data?.caption || '').trim();
+        return text?{nodeId:source.id,title:String(source.data?.title||'上游文本'),text}:null;
+      }).filter(Boolean);
+  }, [edges, nodes]);
 
   /**
    * 连线闸门：按**目标框体锁定的生成方式**限制（用户 2026-09-21 口径：
@@ -1567,18 +1610,22 @@ function CanvasSurface({ initialSnapshot, readOnly, onChange, onGenerateNode, re
   const canConnect = useCallback((connection) => {
     if (!connection || connection.source === connection.target) return false;
     const target = (nodes || []).find((node) => node.id === connection.target);
+    const source = (nodes || []).find((node) => node.id === connection.source);
+    const targetType=String(target?.data?.slotType || target?.type || '').toLowerCase();
+    const sourceType=String(source?.data?.slotType || source?.type || '').toLowerCase();
+    if (TEXT_NODE_TYPES.has(targetType)) return TEXT_NODE_TYPES.has(sourceType) && getIncomingTextRefs(connection.target).length < 9;
+    if (TEXT_NODE_TYPES.has(sourceType)) return false;
     const mode = String(target?.data?.inputMode || '').toUpperCase();
     if (!mode) return true;
     const limits = { FIRST_FRAME: { IMAGE: 1, VIDEO: 0, AUDIO: 0 }, FIRST_LAST_FRAME: { IMAGE: 2, VIDEO: 0, AUDIO: 0 }, OMNI_REFERENCE: { IMAGE: 9, VIDEO: 3, AUDIO: 3 }, IMAGE_REFERENCE: { IMAGE: 9, VIDEO: 0, AUDIO: 0 }, TEXT: { IMAGE: 0, VIDEO: 0, AUDIO: 0 } };
     const limit = limits[mode];
     if (!limit) return true;
-    const source = (nodes || []).find((node) => node.id === connection.source);
     const kind = NODE_ASSET_KIND[source?.type] || '';
     // 算上"这次要连的那条"：同类现有条数 + 1 ≤ 上限
     const existing = getIncomingAssetRefs(connection.target).filter((asset) => asset.type === kind).length;
     if (!kind) return false;                       // 认不出类型的节点（角色/场景/便签）不进框体
     return existing + 1 <= (limit[kind] ?? 0);
-  }, [getIncomingAssetRefs, nodes]);
+  }, [getIncomingAssetRefs, getIncomingTextRefs, nodes]);
   // ⚠️ removeIncomingRef 必须定义在 removeEdge 之后：deps 数组是立即求值的，写前面会踩 TDZ
   //    （ReferenceError → 整页白屏；本轮又踩了一次，见第五节第 31 条）。
   const addNodeAt = useCallback((type, position) => {
@@ -1778,7 +1825,7 @@ function CanvasSurface({ initialSnapshot, readOnly, onChange, onGenerateNode, re
     ? { ...node, className: `${node.className || ''} is-entering`.trim() }
     : node), [entranceRequest?.id, nodes]);
 
-  return <AssetUrlContext.Provider value={resolveAssetUrl}><CanvasActionsContext.Provider value={{ updateNode, generateNode, canGenerate: Boolean(onGenerateNode), removeEdge, removeIncomingRef, readOnly, enabledCapabilities, getIncomingImageAssetUrls, getIncomingImageRefs, getIncomingAssetRefs, quoteGeneration }}>
+  return <AssetUrlContext.Provider value={resolveAssetUrl}><CanvasActionsContext.Provider value={{ updateNode, generateNode, canGenerate: Boolean(onGenerateNode), removeEdge, removeIncomingRef, readOnly, enabledCapabilities, getIncomingImageAssetUrls, getIncomingImageRefs, getIncomingAssetRefs, getIncomingTextRefs, quoteGeneration }}>
     <div className={`learning-canvas${readOnly ? ' is-readonly' : ''}`} ref={canvasRef}>
       <ReactFlow
         nodes={displayNodes}

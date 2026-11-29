@@ -149,6 +149,14 @@ function generationBody(job,assetOptions={},route=canvasModelRoute(job)){
   }:null;
   if(typeof input.prompt==='string'&&input.prompt.trim())body.prompt=input.prompt.trim();
   if(typeof input.title==='string'&&input.title.trim())body.title=input.title.trim();
+  const referenceTexts=Array.isArray(input.referenceTexts)?input.referenceTexts.slice(0,9).map(item=>({
+    title:typeof item?.title==='string'?item.title.trim().slice(0,120):'',
+    text:typeof item?.text==='string'?item.text.trim().slice(0,12000):'',
+  })).filter(item=>item.text):[];
+  if(String(job.modality||'').toUpperCase()==='TEXT'&&referenceTexts.length){
+    const context=referenceTexts.map((item,index)=>'【参考文本 '+(index+1)+(item.title?'：'+item.title:'')+'】\n'+item.text).join('\n\n').slice(0,40000);
+    body.prompt=[body.prompt,'请结合以下由画布连线提供的上游文本生成结果：',context].filter(Boolean).join('\n\n');
+  }
   const reference=item=>{
     if(typeof item==='string')return /^https:\/\//.test(item)?{type:'IMAGE',url:item}:null;
     if(!item||typeof item!=='object')return null;

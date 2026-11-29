@@ -62,6 +62,9 @@ contextBridge.exposeInMainWorld("kuaixueDesktop", Object.freeze({
       return () => ipcRenderer.removeListener('updates:state', listener);
     },
   }),
+  clipboard: Object.freeze({
+    writeText: text => ipcRenderer.invoke('clipboard:write-text', text),
+  }),
   platform: process.platform,
   catalogCategories: () => ipcRenderer.invoke('catalog:categories'),
   downloadMedia: request => ipcRenderer.invoke('media:download', request),
