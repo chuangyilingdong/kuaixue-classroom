@@ -24,6 +24,7 @@ export const courseServiceFiles = [
   'integrations/vibecoding/runtime-broker.mjs',
   'integrations/vibecoding/deploy/aicyld-kuaixue-large-model-memory.conf',
   'shared/course-asset-url.mjs',
+  'shared/course-recommendations.mjs',
   'shared/local-snapshot.mjs',
   'shared/catalog-categories.mjs',
   'shared/work-preview.mjs',

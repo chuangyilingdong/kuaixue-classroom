@@ -14,6 +14,7 @@ test('course service package includes every admin runtime integration', async ()
     'integrations/main-site-admin/KuaixueCourses.jsx',
     'integrations/main-site-admin/WorkspaceRecipe.jsx',
     'apps/api/main-site-model-gateway.mjs',
+    'shared/course-recommendations.mjs',
   ];
   for (const file of required) assert.ok(courseServiceFiles.includes(file), `${file} must be packaged`);
   for (const file of required) await access(join(process.cwd(), file));
