@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync,existsSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 
 const require=createRequire(import.meta.url);
-const {hideLegacyTasks,prepareCourseProfile,reconcileCourseProfileRuntime}=require('../electron/course-local-vibe.cjs');
+const {courseRuntimeFingerprint,hideLegacyTasks,prepareCourseProfile,reconcileCourseProfileRuntime}=require('../electron/course-local-vibe.cjs');
 
 test('课程 profile 持久化并优先迁移包含项目索引的旧 profile',async t=>{
   const root=mkdtempSync(join(tmpdir(),'kx-profile-'));
@@ -63,6 +63,33 @@ test('runtime 协议版本变化时隔离旧任务索引并保留工程文件',a
   assert.equal(existsSync(join(profile,'.zcode','v2','tasks-index.sqlite')),false);
   assert.equal(existsSync(join(profile,'index.html')),true);
   assert.equal(await reconcileCourseProfileRuntime(profile,resourceRoot),false);
+});
+
+test('runtime 文件升级但会话协议不变时保留任务索引',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'kx-runtime-preserve-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const resourceRoot=join(root,'release');
+  const runtimeRoot=join(resourceRoot,'vibe-local-runtime');
+  mkdirSync(runtimeRoot,{recursive:true});
+  writeFileSync(join(runtimeRoot,'zcode.cjs'),'runtime-next');
+  writeFileSync(join(runtimeRoot,'course-runtime.mjs'),'server-next');
+  const profile=join(root,'profile');
+  mkdirSync(join(profile,'.zcode','v2'),{recursive:true});
+  const database=join(profile,'.zcode','v2','tasks-index.sqlite');
+  const db=new DatabaseSync(database);
+  db.exec("CREATE TABLE tasks(task_id TEXT); INSERT INTO tasks VALUES('learner-task');");
+  db.close();
+  writeFileSync(join(profile,'.kuaixue-runtime.json'),JSON.stringify({
+    fingerprint:'runtime-before-app-update',sessionProtocol:2,
+  }));
+  assert.equal(await reconcileCourseProfileRuntime(profile,resourceRoot),false);
+  assert.equal(existsSync(database),true);
+  const verified=new DatabaseSync(database,{readOnly:true});
+  assert.equal(verified.prepare('SELECT count(*) n FROM tasks').get().n,1);
+  verified.close();
+  const marker=JSON.parse(readFileSync(join(profile,'.kuaixue-runtime.json'),'utf8'));
+  assert.equal(marker.fingerprint,await courseRuntimeFingerprint(resourceRoot));
+  assert.equal(marker.sessionProtocol,2);
 });
 
 test('旧 runtime 的任务 ID 在新任务索引中隐藏，当前任务保留',async t=>{

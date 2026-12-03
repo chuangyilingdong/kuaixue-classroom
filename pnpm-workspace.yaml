@@ -3,5 +3,10 @@ allowBuilds:
   electron-winstaller: false
   esbuild: true
 
+minimumReleaseAgeExclude:
+  - tar@8.1.0
+
 overrides:
-  minimatch@<11.0.1: 11.0.1
+  cross-spawn@>=7.0.0 <7.1.0: 7.1.0
+  minimatch@<11.0.8: 11.0.10
+  tar@<8.0.2: 8.1.0

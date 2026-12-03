@@ -106,7 +106,7 @@ function Classroom({ initialAccount, onSignedOut, registerCloseHandler, recovery
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateState, setUpdateState] = useState({status:'idle', message:'', percent:0});
-  const [clientVersion, setClientVersion] = useState(window.kuaixueDesktop?.version || '0.1.4');
+  const [clientVersion, setClientVersion] = useState(window.kuaixueDesktop?.version || '0.1.5');
   const [notice, setNotice] = useState("");
   const [catalog, setCatalog] = useState({ courses: [], loading: true });
   const [reload, setReload] = useState(0);

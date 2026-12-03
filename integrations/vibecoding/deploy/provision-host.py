@@ -40,14 +40,20 @@ def provision(user, course, version):
             os.chown(tmp, 0, group)
             tmp.chmod(0o440)
             tmp.replace(token)
-        for name in ('workspace', 'ipc'):
+        for name, mode in (('workspace', 0o700), ('ipc', 0o750), ('profile', 0o700)):
             directory = root / name
             directory.mkdir(exist_ok=True)
             os.chown(directory, 1000, group)
-            directory.chmod(0o750 if name == 'ipc' else 0o700)
+            directory.chmod(mode)
         name = 'kx-vibe-' + key
+        profile = root / 'profile'
         def docker(*args, **options):
             return subprocess.run(['docker', *args], text=True, **options)
+        def chown_profile(directory):
+            for current, dirs, files in os.walk(directory):
+                os.chown(current, 1000, group)
+                for child in dirs + files:
+                    os.chown(Path(current) / child, 1000, group, follow_symlinks=False)
         if VIBE_NETWORK != 'none' and docker(
             'network', 'inspect', VIBE_NETWORK, capture_output=True
         ).returncode != 0:
@@ -61,16 +67,32 @@ def provision(user, course, version):
             )
         exists = docker('container', 'inspect', '-f', '{{.State.Running}}', name, capture_output=True)
         if exists.returncode == 0:
-            if exists.stdout.strip() != 'true':
-                docker('start', name, check=True)
-            return
+            mounts = json.loads(docker('container', 'inspect', '-f', '{{json .Mounts}}', name,
+                                       capture_output=True, check=True).stdout)
+            persistent_home = any(
+                mount.get('Destination') == '/home/node'
+                and mount.get('Type') == 'bind'
+                and Path(mount.get('Source', '')).resolve() == profile.resolve()
+                for mount in mounts
+            )
+            if persistent_home:
+                if exists.stdout.strip() != 'true':
+                    docker('start', name, check=True)
+                return
+            # Migrate the old tmpfs profile on first open after this release. Keep the
+            # workspace unchanged and copy the task index before replacing the container.
+            if exists.stdout.strip() == 'true':
+                docker('stop', name, check=True, capture_output=True)
+            docker('cp', f'{name}:/home/node/.', str(profile), check=True, capture_output=True)
+            docker('rm', name, check=True, capture_output=True)
+            chown_profile(profile)
         docker('run', '-d', '--name', name, '--restart', 'unless-stopped', '--network', VIBE_NETWORK,
                '--read-only', '--cap-drop=ALL', '--security-opt', 'no-new-privileges', '--user', f'1000:{group}',
                '--pids-limit', VIBE_PIDS, '--memory', VIBE_MEMORY, '--cpus', VIBE_CPUS,
                '--ulimit', 'fsize=67108864:67108864',
-               '--tmpfs','/tmp:rw,nosuid,nodev,size=512m', '--tmpfs',f'/home/node:rw,nosuid,nodev,uid=1000,gid={group},size=512m',
+               '--tmpfs','/tmp:rw,nosuid,nodev,size=512m',
                '-v',f'{token}:/run/secrets/rpc-token:ro','-v',f'{root}/workspace:/workspace:rw',
-               '-v',f'{root}/ipc:/ipc:rw', IMAGE, check=True)
+               '-v',f'{root}/ipc:/ipc:rw','-v',f'{profile}:/home/node:rw', IMAGE, check=True)
 
 if __name__ == '__main__':
     if os.geteuid() or len(sys.argv) != 4:

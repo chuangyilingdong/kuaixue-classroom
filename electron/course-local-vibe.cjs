@@ -15,6 +15,9 @@ const mime={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',
   png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',ico:'image/x-icon',
   wasm:'application/wasm',json:'application/json; charset=utf-8'};
 const starter='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>课程作品</title><h1>我的课程作品</h1></html>';
+// Bump only for a breaking change to persisted task/session content. Runtime file
+// updates alone must not erase a learner's task history.
+const COURSE_SESSION_PROTOCOL=2;
 
 async function listen(server) {
   server.listen(0,loopback);
@@ -72,8 +75,19 @@ async function reconcileCourseProfileRuntime(profile,resourceRoot) {
   const fingerprint=courseRuntimeFingerprint(resourceRoot);
   const marker=path.join(profile,'.kuaixue-runtime.json');
   let previous=null;
-  try {previous=JSON.parse(await fsp.readFile(marker,'utf8'))?.fingerprint||null;} catch {}
-  if(previous===fingerprint)return false;
+  try {previous=JSON.parse(await fsp.readFile(marker,'utf8'));} catch {}
+  // Profiles created after the V2 reset have a marker but no explicit protocol.
+  // Treat those as the current protocol so this release repairs the previous
+  // "fingerprint changed => erase all tasks" behaviour without another reset.
+  const previousProtocol=previous
+    ? (Number.isSafeInteger(Number(previous.sessionProtocol))&&Number(previous.sessionProtocol)>0
+      ? Number(previous.sessionProtocol):COURSE_SESSION_PROTOCOL)
+    : null;
+  if(previous?.fingerprint===fingerprint&&previousProtocol===COURSE_SESSION_PROTOCOL)return false;
+  // A missing marker represents a legacy profile. An explicit protocol mismatch
+  // represents a future breaking migration. Neither case is triggered by a
+  // normal runtime rebuild or an app update.
+  const resetSessions=!previous||previousProtocol!==COURSE_SESSION_PROTOCOL;
   const versionDir=path.join(profile,'.zcode','v2');
   const indexFiles=['tasks-index.sqlite','tasks-index.sqlite-wal','tasks-index.sqlite-shm'];
   const existing=[];
@@ -81,14 +95,16 @@ async function reconcileCourseProfileRuntime(profile,resourceRoot) {
     const file=path.join(versionDir,name);
     if(await fsp.stat(file).then(value=>value.isFile(),()=>false))existing.push(file);
   }
-  if(existing.length) {
+  if(existing.length&&resetSessions) {
     const archive=path.join(profile,'.zcode','legacy-task-index',
-      `${Date.now()}-${String(previous||'unknown').slice(0,12)}`);
+      `${Date.now()}-${String(previous?.fingerprint||'unknown').slice(0,12)}`);
     await fsp.mkdir(archive,{recursive:true,mode:0o700});
     for(const file of existing)await fsp.rename(file,path.join(archive,path.basename(file)));
   }
-  await fsp.writeFile(marker,JSON.stringify({fingerprint,updatedAt:new Date().toISOString()}),{mode:0o600});
-  return existing.length>0;
+  await fsp.writeFile(marker,JSON.stringify({
+    fingerprint,sessionProtocol:COURSE_SESSION_PROTOCOL,updatedAt:new Date().toISOString(),
+  }),{mode:0o600});
+  return resetSessions&&existing.length>0;
 }
 
 async function legacyTaskIds(profile) {
@@ -418,4 +434,4 @@ async function openCourseLocalVibe({run,gateway,userId,resourceRoot,dataRoot,bro
   } catch(error){close();throw error;}
 }
 
-module.exports={courseRuntimeFingerprint,courseWorkspaceName,hideLegacyTasks,legacyTaskIds,openCourseLocalVibe,prepareCourseProfile,profileScore,reconcileCourseProfileRuntime,runtimePythonDirectories,withRuntimeTools};
+module.exports={COURSE_SESSION_PROTOCOL,courseRuntimeFingerprint,courseWorkspaceName,hideLegacyTasks,legacyTaskIds,openCourseLocalVibe,prepareCourseProfile,profileScore,reconcileCourseProfileRuntime,runtimePythonDirectories,withRuntimeTools};
