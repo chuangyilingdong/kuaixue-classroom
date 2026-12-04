@@ -2,8 +2,7 @@ const {createHash} = require('node:crypto');
 
 const DEFAULT_UPDATE_URL = 'https://aicyld.com.cn/updates/kuaixue/stable';
 const BETA_UPDATE_URL = 'https://aicyld.com.cn/updates/kuaixue/beta';
-const DEFAULT_INITIAL_DELAY_MS = 8_000;
-const DEFAULT_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const DEFAULT_INITIAL_DELAY_MS = 3_000;
 
 function clampPercent(value, fallback = 100) {
   const number = Number(value);
@@ -41,7 +40,6 @@ function createUpdateController({
   allowDowngrade = process.env.KUAIXUE_UPDATE_ALLOW_DOWNGRADE === '1',
   promptOnDownloaded = process.env.KUAIXUE_UPDATE_PROMPT !== '0',
   initialDelayMs = DEFAULT_INITIAL_DELAY_MS,
-  intervalMs = DEFAULT_INTERVAL_MS,
   logger = console,
 } = {}) {
   const effectiveChannel = channel === 'beta' ? 'beta' : 'stable';
@@ -58,9 +56,9 @@ function createUpdateController({
     message: disabled ? '自动更新已由发布开关停用' : app?.isPackaged ? '' : '仅正式安装版支持自动更新',
   };
   let manualCheck = false;
+  let promptedAvailableVersion = '';
   let promptedVersion = '';
   let initialTimer = null;
-  let intervalTimer = null;
   let lastProgressAt = 0;
 
   function broadcast(next) {
@@ -91,6 +89,51 @@ function createUpdateController({
     if (effectiveRollout <= 0) return false;
     const seed = `${app?.getPath?.('userData') || 'kuaixue'}|${version}`;
     return rolloutRatio(seed) < effectiveRollout / 100;
+  }
+
+  async function promptUpdateAvailable(info) {
+    const version = String(info?.version || state.availableVersion || '');
+    if (!version || promptedAvailableVersion === version) return;
+    promptedAvailableVersion = version;
+    const required = state.required === true;
+    const options = {
+      type: required ? 'warning' : 'info',
+      title: '快学课堂更新',
+      message: `发现快学课堂新版本 ${version}`,
+      detail: required
+        ? '当前客户端版本已停止支持，请立即更新。'
+        : '建议在开始学习前完成更新。选择稍后后本次运行不再提醒，下次启动客户端时会再次提示。',
+      buttons: required ? ['立即更新'] : ['立即更新', '稍后'],
+      defaultId: 0,
+      cancelId: required ? 0 : 1,
+      noLink: true,
+    };
+    try {
+      const parent = getWindows().find(window => window?.isVisible?.()) || getWindows()[0];
+      const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      if (result.response === 0) download({manual:true});
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  // Ensure the window and the renderer are ready before a native startup modal is shown.
+  function promptWhenReady(info) {
+    const version = String(info?.version || state.availableVersion || '');
+    if (!version || promptedAvailableVersion === version) return;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      void promptUpdateAvailable(info);
+    };
+    const window = getWindows().find(candidate => candidate?.isVisible?.()) || getWindows()[0];
+    if (!window?.isVisible?.()) window?.once?.('show', finish);
+    if (window?.webContents?.isLoading?.()) window.webContents.once('did-finish-load', finish);
+    // The updater check and window load run in parallel. If the window was already
+    // ready, prompt immediately; otherwise the first readiness event wins.
+    if (window?.isVisible?.() && !window?.webContents?.isLoading?.()) finish();
+    setTimeout(finish, 4_000);
   }
 
   async function promptInstall(info) {
@@ -159,6 +202,10 @@ function createUpdateController({
       if (manual) void promptInstall({ version: state.availableVersion });
       return state;
     }
+    if (state.status === 'available') {
+      if (manual) void promptUpdateAvailable({ version: state.availableVersion });
+      return state;
+    }
     if (['checking', 'downloading', 'installing'].includes(state.status)) return state;
     broadcast({ status: 'checking', message: '正在检查更新', manual, canDownload: false });
     Promise.resolve(autoUpdater.checkForUpdates()).catch(fail);
@@ -188,9 +235,10 @@ function createUpdateController({
       percent: 0,
       manual: manualCheck,
       message: selected
-        ? `发现新版本 ${version}，确认后下载`
+        ? `发现新版本 ${version}，等待确认更新`
         : `新版本 ${version} 尚未对当前设备开放，可稍后手动检查`,
     });
+    if (selected) promptWhenReady(info);
   });
   autoUpdater.on('download-progress', progress => {
     const now = Date.now();
@@ -231,16 +279,16 @@ function createUpdateController({
   autoUpdater.on('error', fail);
 
   function start() {
-    if (disabled || !app?.isPackaged || initialTimer || intervalTimer) return;
-    initialTimer = setTimeout(() => check({ manual: false }), Math.max(0, initialDelayMs));
-    intervalTimer = setInterval(() => check({ manual: false }), Math.max(60_000, intervalMs));
+    if (disabled || !app?.isPackaged || initialTimer) return;
+    initialTimer = setTimeout(() => {
+      initialTimer = null;
+      check({ manual: false });
+    }, Math.max(0, initialDelayMs));
   }
 
   function stop() {
     if (initialTimer) clearTimeout(initialTimer);
-    if (intervalTimer) clearInterval(intervalTimer);
     initialTimer = null;
-    intervalTimer = null;
   }
 
   return {

@@ -44,6 +44,23 @@ export async function loadCourseCatalog({
   if (typeof fetchImpl !== "function") throw new CourseCatalogError("Fetch is unavailable in this runtime.");
 
   const cacheKey = `kuaixue-catalog-v1:${origin}`;
+  const nativeCatalog = globalThis.kuaixueDesktop?.catalog;
+  // The classroom is a custom-protocol page. Reading the public catalog through
+  // the Electron session avoids main-site CORS changes while preserving the
+  // same pagination and validation contract.
+  if (nativeCatalog) {
+    try {
+      const rows = await nativeCatalog.list();
+      if (!Array.isArray(rows) || !rows.length) throw new CourseCatalogError('课程目录暂不可用。');
+      const courses = rows.map(normalizeCourseItem);
+      const configured = await fetchCatalogCategories(origin, fetchImpl, signal, readCategories);
+      const categories = configured === null ? defaultCatalogCategories : configured;
+      writeCache(cacheStorage, cacheKey, {courses, categories});
+      return { source: 'service', courses, categories };
+    } catch (error) {
+      if (error?.name === 'AbortError' || (error?.status && error.status < 500)) throw error;
+    }
+  }
   try {
     const courses = [];
     const seen = new Set();
@@ -168,13 +185,24 @@ export async function loadCourseDetail(courseId, {
   if (typeof fetchImpl !== "function") throw new CourseCatalogError("Fetch is unavailable in this runtime.");
 
   const cacheKey = `kuaixue-course-detail-v1:${origin}:${courseId}:${versionId || ''}`;
+  const nativeDetail = globalThis.kuaixueDesktop?.catalog?.detail;
   try {
     let response;
     try {
-      response = await fetchImpl(`${origin}/api/v1/catalog/courses/${encodeURIComponent(courseId)}${versionId ? `?versionId=${encodeURIComponent(versionId)}` : ""}`, {
-        headers: { Accept: "application/json" },
-        credentials: "include", redirect:"error", signal,
-      });
+      if (nativeDetail) {
+        signal?.throwIfAborted();
+        const bridge = await nativeDetail({courseId,versionId});
+        response = {
+          ok: Number(bridge?.status) >= 200 && Number(bridge?.status) < 300,
+          status: Number(bridge?.status),
+          json: async () => bridge?.body,
+        };
+      } else {
+        response = await fetchImpl(`${origin}/api/v1/catalog/courses/${encodeURIComponent(courseId)}${versionId ? `?versionId=${encodeURIComponent(versionId)}` : ""}`, {
+          headers: { Accept: "application/json" },
+          credentials: "include", redirect:"error", signal,
+        });
+      }
     } catch (error) {
       if (error?.name === "AbortError") throw error;
       throw new CourseCatalogError("Could not reach the course detail service.");

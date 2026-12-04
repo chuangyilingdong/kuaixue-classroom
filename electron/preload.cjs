@@ -67,10 +67,14 @@ contextBridge.exposeInMainWorld("kuaixueDesktop", Object.freeze({
   }),
   platform: process.platform,
   catalogCategories: () => ipcRenderer.invoke('catalog:categories'),
+  catalog: Object.freeze({
+    list: () => ipcRenderer.invoke('catalog:list'),
+    detail: request => ipcRenderer.invoke('catalog:detail', request),
+  }),
   downloadMedia: request => ipcRenderer.invoke('media:download', request),
   login: () => ipcRenderer.invoke("account:login"),
   cancelLogin: () => ipcRenderer.invoke('account:cancel-login'),
   setTheme: (theme) => { if (theme === "dark" || theme === "light") ipcRenderer.send("window:theme", theme); },
-  version: "0.1.5",
+  version: "0.1.6",
 }));
 

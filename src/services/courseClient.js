@@ -1,4 +1,4 @@
-import { normalizeCourseDetail } from '../data/courses.js';
+import { normalizeCourseDetail, normalizeCourseItem } from '../data/courses.js';
 import { localWorkshop, loadLearningAccount } from './learningAccount.js';
 import { requireVibeOrigin } from './vibeOrigin.js';
 
@@ -81,6 +81,16 @@ export function createCourseClient({ base, vibeOrigin, parentOrigin, fetchImpl =
       const data=(await response.json()).data;
       if(!Array.isArray(data?.favorites))throw new Error('收藏列表格式异常。');
       return data.favorites.map(item=>String(item.courseId)).filter(Boolean);
+    },
+    // Desktop builds live on kuaixue://classroom. The main site can retain its
+    // normal CORS policy; a platform adapter validates Origin and performs the
+    // same catalog read outside the browser origin boundary.
+    async catalogFallback() {
+      const bridge=globalThis.kuaixueDesktop?.catalog;
+      if(!bridge?.list)return null;
+      const rows=await bridge.list();
+      if(!Array.isArray(rows))throw new Error('课程目录桥接格式异常。');
+      return rows.map(normalizeCourseItem);
     },
     setFavorite(courseId,favorite) {
       if(typeof courseId!=='string'||!courseId||typeof favorite!=='boolean')throw new Error('收藏参数无效。');

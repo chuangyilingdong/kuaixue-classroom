@@ -198,7 +198,7 @@ test('课程库仅保留可配置的顶部分类，收藏入口位于我的学�
 test('课程详情隐藏内部版本标识和空课程步骤及占位信息',()=>{
   const detail=readFileSync(new URL('../src/ui/CourseDetail.jsx',import.meta.url),'utf8');
   assert.doesNotMatch(detail,/版本信息|课程 ID|版本号|catalogBaseUrl/);
-  assert.ok(detail.includes("detail.steps.length > 0"));
+  assert.ok(detail.includes("steps.length > 0"));
   assert.ok(detail.includes(".filter(([, value]) => hasValue(value))"));
   assert.ok(detail.includes("unavailableValues"));
 });

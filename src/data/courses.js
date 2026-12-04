@@ -153,7 +153,7 @@ export function normalizeCourseDetail(item) {
     galleryImages: normalizeImages(item.galleryImages),
     introImages: normalizeImages(item.introImages),
     mediaCredit: String(item.mediaCredit || ""),
-    learningObjectives: item.learningObjectives.map(String),
+    learningObjectives: (Array.isArray(item.learningObjectives) ? item.learningObjectives : []).map(String),
     steps,
     assets: normalizeMediaTree(item.assets,"assets"),
     materialGroups,

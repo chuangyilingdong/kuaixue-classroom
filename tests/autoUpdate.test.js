@@ -38,7 +38,7 @@ function fixture({packaged=true, response=1, rolloutPercent=100, disabled=false,
   return {autoUpdater, calls, messages, controller};
 }
 
-test('packaged client checks on startup, offers the update and waits for download confirmation', async () => {
+test('packaged client checks once on startup, prompts immediately and only downloads after confirmation', async () => {
   const {autoUpdater, calls, messages, controller} = fixture();
   assert.deepEqual(calls.feed, {provider:'generic', url:DEFAULT_UPDATE_URL});
   assert.equal(autoUpdater.autoDownload, false);
@@ -47,26 +47,55 @@ test('packaged client checks on startup, offers the update and waits for downloa
   controller.start();
   await sleep(15);
   assert.equal(calls.checks, 1);
-  autoUpdater.emit('update-available', {version:'0.1.5'});
+  await sleep(70);
+  assert.equal(calls.checks, 1, 'open client must not poll for updates again');
+  autoUpdater.emit('update-available', {version:'0.1.6'});
+  await sleep(10);
   assert.equal(controller.getState().status, 'available');
   assert.equal(controller.getState().canDownload, true);
+  assert.equal(calls.dialogs, 1, 'startup update must prompt the user');
   assert.equal(calls.downloads, 0);
   controller.download({manual:true});
   assert.equal(calls.downloads, 1);
   autoUpdater.emit('download-progress', {percent:42, transferred:42, total:100});
   assert.equal(controller.getState().status, 'downloading');
   assert.equal(controller.getState().percent, 42);
-  autoUpdater.emit('update-downloaded', {version:'0.1.5'});
+  autoUpdater.emit('update-downloaded', {version:'0.1.6'});
   await sleep(10);
   assert.equal(controller.getState().status, 'downloaded');
-  assert.equal(calls.dialogs, 1);
+  assert.equal(calls.dialogs, 2);
   assert.ok(messages.some(message => message.channel === 'updates:state' && message.payload.status === 'downloaded'));
   controller.stop();
 });
 
+test('dismissing the startup prompt is silent for this run and prompts again on the next launch', async () => {
+  const first = fixture({response:1});
+  first.autoUpdater.emit('update-available', {version:'0.1.6'});
+  await sleep(10);
+  assert.equal(first.calls.dialogs, 1);
+  assert.equal(first.controller.getState().status, 'available');
+  assert.equal(first.calls.downloads, 0);
+  await sleep(70);
+  assert.equal(first.calls.dialogs, 1, 'later must not prompt again in the same run');
+
+  const second = fixture({response:1});
+  second.autoUpdater.emit('update-available', {version:'0.1.6'});
+  await sleep(10);
+  assert.equal(second.calls.dialogs, 1, 'next launch must prompt again');
+});
+
+test('choosing immediate update downloads without a second prompt', async () => {
+  const {autoUpdater, calls, controller} = fixture({response:0});
+  autoUpdater.emit('update-available', {version:'0.1.6'});
+  await sleep(10);
+  assert.equal(calls.dialogs, 1);
+  assert.equal(calls.downloads, 1);
+  assert.equal(controller.getState().status, 'downloading');
+});
+
 test('rollout and release switches defer downloads without user confirmation', async () => {
   const {autoUpdater, calls, controller} = fixture({rolloutPercent:0});
-  autoUpdater.emit('update-available', {version:'0.1.5'});
+  autoUpdater.emit('update-available', {version:'0.1.6'});
   assert.equal(controller.getState().status, 'deferred');
   assert.equal(controller.getState().canDownload, false);
   assert.equal(calls.downloads, 0);
@@ -97,16 +126,16 @@ test('minimum versions are evaluated locally', () => {
   assert.equal(versionLess('0.1.3','0.2.0'),true);
   assert.equal(versionLess('0.2.0','0.1.3'),false);
   const {autoUpdater,controller}=fixture({minimumVersion:'0.2.0'});
-  autoUpdater.emit('update-available',{version:'0.1.5'});
+  autoUpdater.emit('update-available',{version:'0.1.6'});
   assert.equal(controller.getState().status,'available');
   assert.equal(controller.getState().required,true);
 });
 
 test('immediate restart installs a downloaded update', async () => {
   const {autoUpdater, calls, controller} = fixture({response:0});
-  autoUpdater.emit('update-available', {version:'0.1.5'});
+  autoUpdater.emit('update-available', {version:'0.1.6'});
   controller.download({manual:true});
-  autoUpdater.emit('update-downloaded', {version:'0.1.5'});
+  autoUpdater.emit('update-downloaded', {version:'0.1.6'});
   await sleep(10);
   assert.equal(calls.installs, 1);
   assert.deepEqual(calls.installArgs,[true,true]);
@@ -128,7 +157,7 @@ test('build and runtime expose secure dependencies, update controls and diagnost
   const preload = readFileSync(new URL('../electron/preload.cjs', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../src/ui/App.jsx', import.meta.url), 'utf8');
   const vite = readFileSync(new URL('../vite.config.js', import.meta.url), 'utf8');
-  assert.equal(pkg.version, '0.1.5');
+  assert.equal(pkg.version, '0.1.6');
   assert.equal(pkg.devDependencies.electron, '45.5.0');
   assert.equal(pkg.dependencies.yauzl, '3.4.0');
   assert.equal(pkg.devDependencies.ws, '8.23.0');

@@ -160,8 +160,17 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
   const detail = state.detail;
   const item = detail || course;
   const grant = detail && grantForCourse(entitlements, detail);
-  const images = detail?.galleryImages.length
-    ? detail.galleryImages
+  // Older services can return a detail payload without newly-added optional
+  // collections. Treat absent collections as empty so one stale course cannot
+  // crash the whole classroom after an update.
+  const galleryImages = Array.isArray(detail?.galleryImages) ? detail.galleryImages : [];
+  const introImages = Array.isArray(detail?.introImages) ? detail.introImages : [];
+  const learningObjectives = Array.isArray(detail?.learningObjectives) ? detail.learningObjectives : [];
+  const steps = Array.isArray(detail?.steps) ? detail.steps : [];
+  const permittedDeliveryModes = Array.isArray(detail?.permittedDeliveryModes) ? detail.permittedDeliveryModes : [];
+  const models = Array.isArray(item?.models) ? item.models : [];
+  const images = galleryImages.length
+    ? galleryImages
     : item.thumbnailUrl
       ? [{ url: item.thumbnailUrl, alt: item.title }]
       : [];
@@ -172,7 +181,7 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
     ["课程难度", item.level],
     ["购买次数", purchases(item)],
   ].filter(([, value]) => hasValue(value));
-  const deliverable = detail?.steps.at(-1)?.deliverable;
+  const deliverable = steps.at(-1)?.deliverable;
   const outcomeFacts = [item.duration, item.level].filter(hasValue);
   return (
     <section className="detail-view" aria-labelledby="course-title">
@@ -221,7 +230,7 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
                     />
                   ) : (
                     <>
-                      {detail.introImages.map((image, i) => (
+                      {introImages.map((image, i) => (
                         <figure key={`${i}-${image.url}`}>
                           <Media
                             lazy
@@ -234,11 +243,11 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
                       {detail.mediaCredit && (
                         <p className="media-credit">{detail.mediaCredit}</p>
                       )}
-                      {detail.learningObjectives.length > 0 && (
+                      {learningObjectives.length > 0 && (
                         <>
                           <h3>学完你将能够</h3>
                           <ul>
-                            {detail.learningObjectives.map((text) => (
+                            {learningObjectives.map((text) => (
                               <li key={text}>{text}</li>
                             ))}
                           </ul>
@@ -246,10 +255,10 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
                       )}
                     </>
                   )}
-                  {detail.steps.length > 0 && <>
+                  {steps.length > 0 && <>
                     <h3>课程步骤</h3>
                     <ol className="steps">
-                      {detail.steps.map((step) => (
+                      {steps.map((step) => (
                         <li key={step.id}>
                           <b>{step.title}</b>
                           <p>{step.description}</p>
@@ -273,7 +282,7 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
             {courseClient && detail && demoAccount !== undefined ? <>
               {grant?.status === 'active' ? <div className="workspace-entries" aria-label="已解锁工作区">
                 <strong>课程工作区</strong>
-                {detail.permittedDeliveryModes.map(mode => <button key={mode} className="buy" disabled={action.busy} onClick={() => enterWorkshop(mode)}>
+                {permittedDeliveryModes.map(mode => <button key={mode} className="buy" disabled={action.busy} onClick={() => enterWorkshop(mode)}>
                   {mode === 'CANVAS' ? '进入学院画布' : '进入 VibeCoding 工作区'}
                 </button>)}
               </div> : <button className="buy" disabled={action.busy} onClick={() => enterWorkshop()}>
@@ -304,10 +313,10 @@ export default function CourseDetail({ course, close, saved, toggle, entitlement
               ))}
             </dl>
           </section>}
-          {item.models.length > 0 && <section className="side-panel capabilities">
+          {models.length > 0 && <section className="side-panel capabilities">
             <h2>创作能力</h2>
             <div>
-              {item.models.map((m) => (
+              {models.map((m) => (
                 <span key={m}>{m}</span>
               ))}
             </div>

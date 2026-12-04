@@ -404,6 +404,28 @@ ipcMain.handle('media:download',async(event,request)=>{
   await pipeline(Readable.fromWeb(response.body),require('node:fs').createWriteStream(choice.filePath));
   return {cancelled:false,filePath:choice.filePath};
 });
+
+async function readCatalogPages(read) {
+  const rows=[];
+  const seen=new Set();
+  let cursor='';
+  do {
+    const query=cursor?`?cursor=${encodeURIComponent(cursor)}`:'';
+    const page=await read(`/api/v1/catalog/courses${query}`);
+    if(page.status<200||page.status>=300)throw Error(page.body?.error?.message||`课程目录读取失败（${page.status}）`);
+    const items=page.body?.data?.items;
+    if(!Array.isArray(items))throw Error('课程目录格式异常');
+    for(const item of items){
+      if(!item?.id||seen.has(item.id))continue;
+      seen.add(item.id);rows.push(item);
+    }
+    const next=page.body?.data?.page?.nextCursor;
+    cursor=typeof next==='string'?next:'';
+    if(cursor&&seen.has(`cursor:${cursor}`))throw Error('课程目录分页异常');
+    if(cursor)seen.add(`cursor:${cursor}`);
+  } while(cursor);
+  return rows;
+}
 ipcMain.handle('catalog:categories',async event => {
   trustedWindow(event,classroomWindows);
   if (!config.integrated) throw Error('此版本使用演示课程目录');
@@ -415,6 +437,32 @@ ipcMain.handle('catalog:categories',async event => {
     signal:AbortSignal.timeout(15000),
   });
   return {status:response.status, body:await response.json().catch(() => null)};
+});
+ipcMain.handle('catalog:list',async event => {
+  trustedWindow(event,classroomWindows);
+  if (!config.integrated) return [];
+  const read=async pathname=>{
+    const response=await event.sender.session.fetch(config.apiOrigin+pathname,{
+      headers:{Accept:'application/json'},credentials:'omit',cache:'no-store',redirect:'error',
+      signal:AbortSignal.timeout(15000),
+    });
+    return {status:response.status,body:await response.json().catch(()=>null)};
+  };
+  return readCatalogPages(read);
+});
+ipcMain.handle('catalog:detail',async(event,request)=>{
+  trustedWindow(event,classroomWindows);
+  if(!config.integrated)throw Error('此版本使用演示课程目录');
+  const courseId=String(request?.courseId||'');
+  const versionId=String(request?.versionId||'');
+  if(!courseId||courseId.length>160)throw Error('课程参数无效');
+  const url=new URL(`/api/v1/catalog/courses/${encodeURIComponent(courseId)}`,config.apiOrigin);
+  if(versionId)url.searchParams.set('versionId',versionId);
+  const response=await event.sender.session.fetch(url,{
+    headers:{Accept:'application/json'},credentials:'include',cache:'no-store',redirect:'error',
+    signal:AbortSignal.timeout(15000),
+  });
+  return {status:response.status,body:await response.json().catch(()=>null)};
 });
 ipcMain.handle('account:login',async event => {
   trustedWindow(event,classroomWindows);
